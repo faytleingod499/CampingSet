@@ -1,3 +1,6 @@
+## 1.1.3
+- The hint boxes and the message bar are smaller now and sit higher, so they no longer cover the hotbar.
+
 ## 1.1.2
 - Fixed props not appearing when placed. The props had an empty code, so the game asked for a prop type that did not exist. They now use their real names.
 

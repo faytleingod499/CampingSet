@@ -12,7 +12,7 @@ extends Node
 #   shapes.gd the shapes everything is built from
 #   icons.gd  the two prop icons
 
-const VERSION = "1.1.2"
+const VERSION = "1.1.3"
 const ID = "CampingSet"
 const SYNC_KEY = "campingset"
 const SKELETON_PATH = "body/player_body/Armature/Skeleton"
@@ -147,7 +147,8 @@ func _process(delta):
 		toast.rect_size = Vector2()
 		var size = toast.get_viewport_rect().size
 		var own = toast.get_combined_minimum_size()
-		toast.rect_position = Vector2((size.x - own.x) / 2.0, size.y * 0.7)
+		toast.rect_scale = Vector2(0.8, 0.8)
+		toast.rect_position = Vector2((size.x - own.x * 0.8) / 2.0, size.y * 0.74 - own.y * 0.8)   # above the hint box and the hotbar
 
 
 # the game's own font, the same as the other mods

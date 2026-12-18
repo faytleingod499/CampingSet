@@ -483,7 +483,8 @@ func _update_hud():
 	hud_panel.rect_size = Vector2()
 	var size = hud_panel.get_viewport_rect().size
 	var own = hud_panel.get_combined_minimum_size()
-	hud_panel.rect_position = Vector2((size.x - own.x) / 2.0, size.y * 0.8)
+	hud_panel.rect_scale = Vector2(0.8, 0.8)
+	hud_panel.rect_position = Vector2((size.x - own.x * 0.8) / 2.0, size.y * 0.8 - own.y * 0.8)   # sits above the hotbar
 
 
 func _build_ui():
