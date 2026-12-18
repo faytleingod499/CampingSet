@@ -12,7 +12,7 @@ extends Node
 #   shapes.gd the shapes everything is built from
 #   icons.gd  the two prop icons
 
-const VERSION = "1.1.1"
+const VERSION = "1.1.2"
 const ID = "CampingSet"
 const SYNC_KEY = "campingset"
 const SKELETON_PATH = "body/player_body/Armature/Skeleton"
@@ -75,6 +75,14 @@ func _register():
 	for name in ["tent", "smores_table", "log"]:
 		var key = ID + "." + name
 		var file = {"tent": "tent_prop", "smores_table": "table_prop", "log": "log_prop"}[name]
+		# the item's prop code is the actor type the game asks for when the prop is placed. Lure fills it in from
+		# the .tres (and may add the mod name in front), so set the final value here to be sure
+		var item = Globals.item_data.get(key)
+		if item != null and item.has("file"):
+			print("[CampingSet] ", key, " prop code was '", item["file"].prop_code, "'")
+			item["file"].prop_code = key
+		else:
+			print("[CampingSet] ", key, " is not in the game's item list")
 		Lure.add_actor(ID, name, "mod://" + file + ".tscn", false, 1)
 		if not Lure.modded_actors.has(key):
 			# the scene file would not load: make the same scene from code instead

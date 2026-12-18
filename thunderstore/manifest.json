@@ -1,6 +1,6 @@
 {
     "name": "CampingSet",
-    "version_number": "1.1.1",
+    "version_number": "1.1.2",
     "website_url": "https://github.com/faytleingod499/CampingSet",
     "description": "Three camping props for the props menu: a two-person sleep-in tent, a s'mores table to toast marshmallows at a campfire, and a log to sit on (two per log). Needs LureRefreshed. This mod was coded with AI.",
     "dependencies": [

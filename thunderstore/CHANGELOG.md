@@ -1,3 +1,6 @@
+## 1.1.2
+- Fixed props not appearing when placed. The props had an empty code, so the game asked for a prop type that did not exist. They now use their real names.
+
 ## 1.1.1
 - Tried to fix props not appearing when placed. If Lure does not take a prop's scene file, the mod now builds the same prop from code.
 - The log now says when a prop is placed, and if the game did not create it, it shows a message and writes the reason.
