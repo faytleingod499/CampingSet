@@ -1,9 +1,10 @@
 {
     "name": "CampingSet",
-    "version_number": "1.0.0",
+    "version_number": "1.1.0",
     "website_url": "https://github.com/faytleingod499/CampingSet",
-    "description": "Pitch a two-person tent to sleep in, and set out a s'mores table: take a stick, add a marshmallow, toast it over a campfire, make a s'more. This mod was coded with AI.",
+    "description": "Three camping props for the props menu: a two-person sleep-in tent, a s'mores table to toast marshmallows at a campfire, and a log to sit on (two per log). Needs LureRefreshed. This mod was coded with AI.",
     "dependencies": [
-        "NotNet-GDWeave-2.0.14"
+        "NotNet-GDWeave-2.0.14",
+        "TeamLure-LureRefreshed-4.3.1"
     ]
 }

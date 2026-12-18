@@ -52,3 +52,16 @@ static func campfire(world, at):
 	f.global_transform.origin = at
 	f.current_zone = "main_zone"
 	return f
+
+
+# a tent or s'mores table prop as the game places it: in front of the player, turned to face them (door and front at -Z)
+static func prop(world, which, id, owner, at, yaw = PI):
+	var scene = {"tent": "tent_prop.tscn", "table": "table_prop.tscn", "log": "log_prop.tscn"}[which]
+	var p = load("res://mods/CampingSet/" + scene).instance()
+	p.actor_type = "CampingSet." + {"tent": "tent", "table": "smores_table", "log": "log"}[which]
+	p.actor_id = id
+	p.owner_id = owner
+	world.add_child(p)
+	p.global_transform = Transform(Basis(Vector3.UP, yaw), at)
+	p.current_zone = "main_zone"
+	return p

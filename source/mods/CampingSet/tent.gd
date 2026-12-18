@@ -18,7 +18,7 @@ extends Node
 
 const Shapes = preload("res://mods/CampingSet/shapes.gd")
 
-const TENT_KEY = "campingset_tent"
+const ACTOR_TYPE = "CampingSet.tent"
 const SLEEP_KEY = "campingset_sleep"
 const SKELETON_PATH = "body/player_body/Armature/Skeleton"
 
@@ -30,6 +30,7 @@ const BAG_X = [-0.62, 0.62]  # the two sleeping bags
 const BAG_Z = 0.05
 const BAG_TOP = 0.2          # the top of a bag above the ground
 const LIE_UP = 0.24          # my hips above the bag (times my size)
+const Spot = preload("res://mods/CampingSet/spot.gd")
 const ENTER_SIDE = 0.8       # how far outside the tent walls the "E  Sleep" prompt shows
 const ENTER_FRONT = 1.4      # and in front of the door
 
@@ -37,21 +38,19 @@ var main                     # the CampingSet main node
 var clock = 0.0
 var read_timer = 0.0
 var next_check = 0.0
-var tents = {}               # owner id -> {"pos", "yaw", "zone", "zone_owner", "text", "node", "light"}
+var tents = {}               # actor id -> {"owner", "pos", "yaw", "zone", "node" (the tent prop itself), "light"}
 var beds = {}                # "<owner>:<bag>" -> steam id lying there
 
-var my_tent_text = ""
-var slept_owner = 0          # whose tent I'm in (0 = none)
+var slept_owner = 0          # the actor id of the tent I'm in (0 = none)
 var slept_bag = -1
 var bed_text = ""
 var was_locked = false
 var was_gravity = false
 var woke_at = 0.0
+var slept_at = 0.0
 
 var lying = {}               # steam id -> skeleton I'm laying down
 var zzz = {}                 # steam id -> {"node", "sprites"}
-var prompt
-var prompt_label
 var prompt_owner = 0
 var prompt_bag = -1
 var hud_panel
@@ -76,44 +75,11 @@ func _exit_tree():
 		if is_instance_valid(zzz[id]["node"]):
 			zzz[id]["node"].queue_free()
 	zzz = {}
-	my_tent_text = ""
 	bed_text = ""
-	_write(TENT_KEY, "")
 	_write(SLEEP_KEY, "")
 
 
-# --- pitching and packing up ---
-
-func has_tent():
-	return my_tent_text != ""
-
-
-func place_tent():
-	var me = _my_player()
-	if me == null:
-		return
-	if slept_owner != 0:
-		return
-	var size = main._player_size(me)
-	var f = _facing(me)
-	var feet = me.global_transform.origin - Vector3.UP * 1.0 * size
-	var at = feet + f * PLACE_AHEAD * max(size, 0.8)
-	at.y = _ground_y(at, feet.y)
-	var yaw = atan2(f.x, f.z)   # the door (the -Z end) faces me
-	my_tent_text = "1;%.2f;%.2f;%.2f;%.3f;%s;%d" % [at.x, at.y, at.z, yaw, str(me.get("current_zone")), int(me.get("current_zone_owner") if me.get("current_zone_owner") != null else -1)]
-	_write(TENT_KEY, my_tent_text)
-	main._show_toast("Tent up! Walk to the door and press E to sleep.")
-
-
-func remove_tent():
-	if slept_owner == _my_id() and slept_owner != 0:
-		_wake(false)
-	my_tent_text = ""
-	_write(TENT_KEY, "")
-	main._show_toast("Tent packed up.")
-
-
-# down onto whatever is under that spot, so it doesn't float or sink on a slope
+# down onto whatever is under that spot, so I don't float or sink on a slope
 func _ground_y(at, fallback):
 	var world = get_tree().root.get_world()
 	var space = world.direct_space_state if world != null else null
@@ -134,8 +100,6 @@ func _process(delta):
 	# make sure what I said stuck (a write made while joining a lobby is lost)
 	if clock >= next_check:
 		next_check = clock + 3.0
-		if _read_mine(TENT_KEY) != my_tent_text:
-			_write(TENT_KEY, my_tent_text)
 		if _read_mine(SLEEP_KEY) != bed_text:
 			_write(SLEEP_KEY, bed_text)
 	_update_prompt()
@@ -162,15 +126,18 @@ func _read():
 	var wanted = {}
 	var new_beds = {}
 	var my_id = _my_id()
-	if my_tent_text != "":
-		wanted[my_id] = my_tent_text
+	# the tents are props of the game: every tent actor that is alive
+	for actor in get_tree().get_nodes_in_group("actor"):
+		if not is_instance_valid(actor) or actor.get("actor_type") != ACTOR_TYPE or actor.is_queued_for_deletion():
+			continue
+		var aid = actor.get("actor_id")
+		if aid == null or int(aid) == 0:
+			continue
+		wanted[int(aid)] = actor
 	for player in get_tree().get_nodes_in_group("player"):
 		var id = player.get("owner_id")
 		if id == null or int(id) <= 0 or int(id) == my_id:
 			continue
-		var t = main.remote(int(id), TENT_KEY)
-		if t.begins_with("1;"):
-			wanted[int(id)] = t
 		var s = main.remote(int(id), SLEEP_KEY).split(";")
 		if s.size() >= 3 and s[0] == "1":
 			var key = s[1] + ":" + s[2]
@@ -186,39 +153,24 @@ func _read():
 			new_beds[mine] = my_id
 	beds = new_beds
 
-	for owner in tents.keys():
-		if not wanted.has(owner) or wanted[owner] != tents[owner]["text"]:
-			if is_instance_valid(tents[owner]["node"]):
-				tents[owner]["node"].queue_free()
-			tents.erase(owner)
-	for owner in wanted.keys():
-		if not tents.has(owner):
-			var s = parse_tent(wanted[owner])
-			if s != null:
-				s["text"] = wanted[owner]
-				_build_tent(owner, s)
-				tents[owner] = s
+	for aid in tents.keys():
+		if not wanted.has(aid) or wanted[aid] != tents[aid]["node"]:
+			tents.erase(aid)
+	for aid in wanted.keys():
+		if not tents.has(aid):
+			var s = _describe(wanted[aid])
+			_build_tent(wanted[aid], s)
+			tents[aid] = s
 	# the tent I'm in went away
 	if slept_owner != 0 and not tents.has(slept_owner):
 		_wake(false)
 
 
-# what another player says about their tent is read with care: numbers must be real and not absurd
-func parse_tent(text):
-	var b = text.split(";")
-	if b.size() < 7:
-		return null
-	var nums = []
-	for i in range(1, 5):
-		if not b[i].is_valid_float():
-			return null
-		var v = float(b[i])
-		if is_nan(v) or is_inf(v) or abs(v) > 5000.0:
-			return null
-		nums.append(v)
-	if not main.safe_zone(b[5]):
-		return null
-	return {"pos": Vector3(nums[0], nums[1], nums[2]), "yaw": nums[3], "zone": b[5], "zone_owner": int(b[6])}
+# what the tent prop says about itself: where it is and which way it faces (the door is its -Z end)
+func _describe(actor):
+	var basis = actor.global_transform.basis
+	var z = basis.z
+	return {"owner": int(actor.get("owner_id")), "pos": actor.global_transform.origin, "yaw": atan2(z.x, z.z), "zone": str(actor.get("current_zone")), "node": actor}
 
 
 # --- the tent itself, made from simple shapes ---
@@ -257,13 +209,8 @@ func _z_material():
 	return m
 
 
-func _build_tent(owner, s):
-	var me = _my_player()
-	var parent = me.get_parent() if me != null else get_tree().root
-	var root = Spatial.new()
-	root.name = "CampingTent"
-	parent.add_child(root)
-	root.global_transform = Transform(Basis(Vector3.UP, s["yaw"]), s["pos"])
+func _build_tent(actor, s):
+	var root = actor
 	var W = HALF_W
 	var L = HALF_L
 	var H = HEIGHT
@@ -346,7 +293,6 @@ func _dress(owner, me, now):
 	var here = true
 	if me != null and me.get("current_zone") != null:
 		here = str(me.get("current_zone")) == s["zone"]
-	s["node"].visible = here
 	var occupied = 0
 	for slot in range(2):
 		var key = str(owner) + ":" + str(slot)
@@ -411,7 +357,10 @@ func sleep(owner, slot):
 	if main.camp != null and main.camp.busy_hands():
 		main._show_toast("Put down what you're holding first.")
 		return
+	if main.logs != null and main.logs.seat_owner != 0:
+		return
 	slept_owner = owner
+	slept_at = clock
 	slept_bag = slot
 	was_locked = me.get("locked") == true
 	was_gravity = me.get("gravity_disable") == true
@@ -465,11 +414,8 @@ func _input(event):
 	if main._typing():
 		return
 	if event.scancode == KEY_E:
-		if slept_owner != 0:
+		if slept_owner != 0 and clock - slept_at > 0.4:
 			_wake(false)
-			get_tree().set_input_as_handled()
-		elif prompt_owner != 0 and prompt.visible and clock - woke_at > 0.4:
-			sleep(prompt_owner, prompt_bag)
 			get_tree().set_input_as_handled()
 	elif event.scancode == KEY_SPACE and slept_owner != 0:
 		_wake(false)
@@ -482,48 +428,50 @@ func _sfx(id, pitch):
 		me._sync_sfx(id, null, pitch)
 
 
-# --- "E  Sleep" by the door, and the little help at the bottom ---
+# --- the game's own [E] prompt by the door ---
 
 func _update_prompt():
 	prompt_owner = 0
 	prompt_bag = -1
 	var me = _my_player()
-	if me == null or slept_owner != 0 or not main._hud_free():
-		prompt.visible = false
-		return
-	var size = main._player_size(me)
-	var feet = me.global_transform.origin - Vector3.UP * 1.0 * size
-	var best_at = Vector3()
-	var best = 1.0e9
-	var near_full = false
+	var show = me != null and slept_owner == 0 and main._hud_free() and (main.logs == null or main.logs.seat_owner == 0)
+	var size = main._player_size(me) if me != null else 1.0
+	var feet = me.global_transform.origin - Vector3.UP * 1.0 * size if me != null else Vector3()
 	for owner in tents.keys():
 		var s = tents[owner]
-		if not is_instance_valid(s["node"]) or not s["node"].visible:
+		if not s.has("spot") or not is_instance_valid(s["spot"]):
+			if is_instance_valid(s["node"]):
+				s["spot"] = Spot.make(s["node"], self, str(owner), Vector3(2.0 * (HALF_W + ENTER_SIDE), 2.0, HALF_L * 2.0 + ENTER_FRONT + 0.3), Vector3(0, 1.0, (0.3 - ENTER_FRONT) / 2.0), "SLEEP")
+			else:
+				continue
+		var spot = s["spot"]
+		spot.visible = false
+		if not show or not is_instance_valid(s["node"]):
 			continue
 		var local = s["node"].global_transform.affine_inverse().xform(feet)
 		if abs(local.x) > HALF_W + ENTER_SIDE or local.z < -(HALF_L + ENTER_FRONT) or local.z > HALF_L + 0.3 or abs(local.y) > 1.6:
 			continue
-		var door = s["node"].global_transform.xform(Vector3(0, 1.5, -HALF_L))
 		# the free bag nearest to me
-		var any_free = false
+		var best = 1.0e9
+		var bag = -1
 		for slot in range(2):
 			if beds.has(str(owner) + ":" + str(slot)):
 				continue
-			any_free = true
 			var d = abs(local.x - BAG_X[slot])
 			if d < best:
 				best = d
-				prompt_owner = owner
-				prompt_bag = slot
-				best_at = door
-		if not any_free and prompt_owner == 0:
-			near_full = true
-			best_at = door
-	if prompt_owner == 0 and not near_full:
-		prompt.visible = false
-		return
-	prompt_label.text = "Sleep in the tent" if prompt_owner != 0 else "The tent is full"
-	main._place_at(prompt, best_at)
+				bag = slot
+		spot.text = "SLEEP" if bag >= 0 else "TENT FULL"
+		spot.visible = true
+		if bag >= 0 and prompt_owner == 0:
+			prompt_owner = owner
+			prompt_bag = bag
+
+
+# called by the spot when E is pressed on it
+func spot_used(_key):
+	if prompt_owner != 0 and clock - woke_at > 0.4:
+		sleep(prompt_owner, prompt_bag)
 
 
 func _update_hud():
@@ -539,23 +487,6 @@ func _update_hud():
 
 
 func _build_ui():
-	prompt = main._panel(0.55)
-	prompt.visible = false
-	prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var row = HBoxContainer.new()
-	row.add_constant_override("separation", 6)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	prompt.add_child(row)
-	var key = Label.new()
-	key.text = "E"
-	key.add_color_override("font_color", Color(0.55, 1.0, 1.0))
-	row.add_child(key)
-	prompt_label = Label.new()
-	prompt_label.text = "Sleep in the tent"
-	prompt_label.add_color_override("font_color", Color(1, 1, 1, 0.9))
-	row.add_child(prompt_label)
-	prompt.rect_scale = Vector2(0.85, 0.85)
-
 	hud_panel = main._panel(0.6)
 	hud_panel.visible = false
 	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -564,7 +495,6 @@ func _build_ui():
 	hint_label.align = Label.ALIGN_CENTER
 	hint_label.add_color_override("font_color", Color(1, 1, 1, 0.9))
 	col.add_child(hint_label)
-	main.themed.append(prompt)
 	main.themed.append(hud_panel)
 
 
@@ -631,12 +561,6 @@ func _player_of(id):
 		if is_instance_valid(player) and player.get("owner_id") != null and int(player.get("owner_id")) == int(id):
 			return player
 	return null
-
-
-func _facing(node):
-	var f = -node.global_transform.basis.z
-	f.y = 0
-	return f.normalized() if f.length() > 0.001 else Vector3(0, 0, -1)
 
 
 func _lobby():

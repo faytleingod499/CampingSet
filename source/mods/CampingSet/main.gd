@@ -1,58 +1,46 @@
 extends Node
 
 # CampingSet: a tent to sleep in (two people fit) and a s'mores table to toast marshmallows at your campfire.
-# Pure GDScript, on any server. Everyone who has the mod sees the tent, the table, the stick and the s'more;
-# it all travels in the Steam lobby member data, so no server changes are needed.
+# Both are props in the game's own props menu (they are added with LureRefreshed, so they sit with the campfire,
+# the table and the chairs). Place them like any other prop. Everyone who has the mod sees them, the sleepers,
+# the stick and the s'more; what a player does travels in the Steam lobby member data, so no server changes are needed.
 #
-#   main.gd   this file: the little tent button and its menu, the lobby, and helpers shared by the others
+#   main.gd   this file: adds the two props, the lobby, and helpers shared by the others
 #   tent.gd   the tent and sleeping
+#   log.gd    the log you can sit on
 #   camp.gd   the s'mores table, the stick, the toasting and the s'more
 #   shapes.gd the shapes everything is built from
+#   icons.gd  the two prop icons
 
-const VERSION = "1.0.0"
+const VERSION = "1.1.0"
+const ID = "CampingSet"
 const SYNC_KEY = "campingset"
 const SKELETON_PATH = "body/player_body/Armature/Skeleton"
-const POPUP_ID = "CAMPINGSET"
-const MENU_KEY = KEY_T
-const CONFIG_PATH = "user://campingset.json"
-const DEFAULT_BUTTON_POS = Vector2(14, 330)
+const Icons = preload("res://mods/CampingSet/icons.gd")
 
 var steam = null
+var Lure = null
 var clock = 0.0
 var next_announce = 0.0
-var read_timer = 0.0
 var fake = {}                # steam id -> {key: text}; only the tests fill this in
 var fake_lobby = 0
 var fake_me = 0
 
 var tent                     # tent.gd
 var camp                     # camp.gd
+var logs                     # log.gd
 var layer
-var button
-var menu
-var menu_status
-var menu_count
-var menu_tent
-var menu_table
-var menu_away
-var menu_help
 var toast
 var toast_until = 0.0
-var themed = []
+var themed = []              # boxes that get the game's font
 var theme_applied = false
-var locked_hud = null
-var hover = false
-var pressed = false
-var dragging = false
-var press_pos = Vector2()
-var drag_offset = Vector2()
+var registered = false
 
 
 func _ready():
 	if Engine.has_singleton("Steam"):
 		steam = Engine.get_singleton("Steam")
 	_build_ui()
-	_load_config()
 	tent = load("res://mods/CampingSet/tent.gd").new()
 	tent.name = "Tent"
 	tent.main = self
@@ -61,11 +49,42 @@ func _ready():
 	camp.name = "Camp"
 	camp.main = self
 	add_child(camp)
+	logs = load("res://mods/CampingSet/log.gd").new()
+	logs.name = "Logs"
+	logs.main = self
+	add_child(logs)
 	print("[CampingSet] version ", VERSION)
+	_register()
+
+
+# the two props: items of the game's "furniture" kind (what the props menu lists) and the scenes that are placed
+func _register():
+	var waited = 0
+	while Lure == null and waited < 600:
+		Lure = get_node_or_null("/root/SulayreLure")
+		if Lure == null:
+			yield(get_tree(), "idle_frame")
+			waited += 1
+	if Lure == null:
+		print("[CampingSet] LureRefreshed was not found, so the tent, the table and the log were not added.")
+		return
+	var free = [Lure.FLAGS.FREE_UNLOCK]   # in everybody's props menu from the start
+	Lure.add_content(ID, "tent", "mod://tent.tres", free)
+	Lure.add_content(ID, "smores_table", "mod://smores_table.tres", free)
+	Lure.add_content(ID, "log", "mod://log.tres", free)
+	Lure.add_actor(ID, "tent", "mod://tent_prop.tscn", false, 1)
+	Lure.add_actor(ID, "smores_table", "mod://table_prop.tscn", false, 1)
+	Lure.add_actor(ID, "log", "mod://log_prop.tscn", false, 1)
+	# the icons (64 x 64, drawn like the game's own)
+	for pair in [["tent", Icons.TENT], ["smores_table", Icons.TABLE], ["log", Icons.LOG]]:
+		var entry = Globals.item_data.get(ID + "." + pair[0])
+		if entry != null and entry.has("file"):
+			entry["file"].icon = Icons.texture(pair[1])
+	registered = true
+	print("[CampingSet] tent, s'mores table and log added to the props menu")
 
 
 func _exit_tree():
-	_close_menu()
 	write(SYNC_KEY + "_v", "")
 
 
@@ -76,14 +95,29 @@ func _process(delta):
 		# tell the lobby I have the mod; a write made while still joining is lost, so check it stuck
 		if read_mine(SYNC_KEY + "_v") != VERSION:
 			write(SYNC_KEY + "_v", VERSION)
-	_update_menu()
-	_refresh_button()
+	_refresh_theme()
 	toast.visible = clock < toast_until
 	if toast.visible:
 		toast.rect_size = Vector2()
 		var size = toast.get_viewport_rect().size
 		var own = toast.get_combined_minimum_size()
 		toast.rect_position = Vector2((size.x - own.x) / 2.0, size.y * 0.7)
+
+
+# the game's own font, the same as the other mods
+func _refresh_theme():
+	if theme_applied:
+		return
+	var hud = _get_hud()
+	if hud == null:
+		return
+	var main = hud.get_node_or_null("main")
+	if main != null and main.theme != null:
+		theme_applied = true
+		toast.theme = main.theme
+		for control in themed:
+			if is_instance_valid(control):
+				control.theme = main.theme
 
 
 # --- talking through the lobby ---
@@ -146,269 +180,17 @@ func safe_zone(zone):
 	return true
 
 
-# everyone else in the lobby whose game says it has CampingSet
-func _others_with_mod():
-	var n = 0
-	var me = my_id()
-	for player in get_tree().get_nodes_in_group("player"):
-		var id = player.get("owner_id")
-		if id == null or int(id) <= 0 or int(id) == me:
-			continue
-		if remote(int(id), SYNC_KEY + "_v") != "":
-			n += 1
-	return n
-
-
-# --- the menu ---
-
-func _input(event):
-	# dragging the button is followed here, so it keeps going when the mouse leaves it
-	if pressed:
-		if event is InputEventMouseMotion:
-			var mouse = event.position
-			if not dragging and mouse.distance_to(press_pos) > 4.0:
-				dragging = true
-			if dragging:
-				var area = get_viewport().get_visible_rect().size
-				var pos = mouse + drag_offset
-				pos.x = clamp(pos.x, 0, max(0, area.x - button.rect_size.x))
-				pos.y = clamp(pos.y, 0, max(0, area.y - button.rect_size.y))
-				button.rect_position = pos
-				_place_menu()
-		elif event is InputEventMouseButton and event.button_index == BUTTON_LEFT and not event.pressed:
-			pressed = false
-			if dragging:
-				dragging = false
-				_save_config()
-			elif menu.visible:
-				_close_menu()
-			else:
-				_open_menu()
-		return
-	if not (event is InputEventKey) or not event.pressed or event.echo:
-		return
-	if _typing():
-		return
-	if event.scancode == MENU_KEY:
-		if menu.visible:
-			_close_menu()
-			get_tree().set_input_as_handled()
-		elif _hud_free() and button.visible:
-			_open_menu()
-			get_tree().set_input_as_handled()
-	elif event.scancode == KEY_ESCAPE and menu.visible:
-		_close_menu()
-		get_tree().set_input_as_handled()
-
-
-func _open_menu():
-	menu.visible = true
-	_lock_hud()
-	_update_menu()
-	button.update()
-
-
-func _close_menu():
-	if menu != null:
-		menu.visible = false
-	_unlock_hud()
-	if button != null:
-		button.update()
-
-
-func _update_menu():
-	if not menu.visible:
-		return
-	menu_tent.text = "Pack up your tent" if tent.has_tent() else "Pitch a tent"
-	menu_table.text = "Clear your s'mores table" if camp.has_table() else "Set up a s'mores table"
-	menu_away.visible = camp.busy_hands() or camp.graham or camp.choc
-	var n = _others_with_mod()
-	menu_count.text = "" if n == 0 else ("1 other here has it" if n == 1 else str(n) + " others here have it")
-	menu_status.text = "Asleep in a tent." if tent.slept_owner != 0 else ""
-	menu_status.visible = menu_status.text != ""
-	_place_menu()
-
-
-func _place_menu():
-	menu.rect_size = Vector2()
-	var area = menu.get_viewport_rect().size
-	var own = menu.get_combined_minimum_size()
-	var pos = button.rect_position + Vector2(button.rect_size.x + 8, 0)
-	if pos.x + own.x > area.x:
-		pos.x = button.rect_position.x - own.x - 8
-	pos.y = clamp(pos.y, 0, max(0, area.y - own.y))
-	menu.rect_position = pos
-
-
-func _on_tent_pressed():
-	if tent.has_tent():
-		tent.remove_tent()
-	else:
-		tent.place_tent()
-	_close_menu()
-
-
-func _on_table_pressed():
-	if camp.has_table():
-		camp.remove_table()
-	else:
-		camp.place_table()
-	_close_menu()
-
-
-func _on_away_pressed():
-	camp.put_away()
-	_show_toast("Hands empty.")
-	_close_menu()
-
-
-# --- the button ---
-
-func _draw_button():
-	var box = button.rect_size
-	var fill = Color(0.3, 1.0, 1.0, 0.30 if hover else 0.16)
-	if menu.visible:
-		fill = Color(0.3, 1.0, 1.0, 0.45)
-	button.draw_style_box(_glass(fill, Color(0.55, 1.0, 1.0, 0.8 if hover else 0.5), 8, 0), Rect2(Vector2(), box))
-	# a little tent: the A, the door, a peg line
-	var mid = box / 2.0 + Vector2(0, 2)
-	var tri = PoolVector2Array([mid + Vector2(0, -11), mid + Vector2(-12, 9), mid + Vector2(12, 9)])
-	button.draw_colored_polygon(tri, Color(1, 1, 1, 0.95))
-	var door = PoolVector2Array([mid + Vector2(0, -2), mid + Vector2(-4.5, 9), mid + Vector2(4.5, 9)])
-	button.draw_colored_polygon(door, Color(0.1, 0.25, 0.3, 0.9))
-	button.draw_line(mid + Vector2(-14, 9.5), mid + Vector2(14, 9.5), Color(1, 1, 1, 0.95), 1.5)
-
-
-func _on_button_hover(inside):
-	hover = inside
-	button.update()
-
-
-func _on_button_input(event):
-	if event is InputEventMouseButton and event.button_index == BUTTON_LEFT and event.pressed:
-		pressed = true
-		dragging = false
-		press_pos = event.global_position
-		drag_offset = button.rect_position - press_pos
-		button.accept_event()
-
-
-# like the game's own hotbar: only there while none of the game's menus are open
-func _refresh_button():
-	var hud = _get_hud()
-	var show = hud != null
-	if show:
-		if hud.get("menu") != 0 or hud.get("hud_hidden") == true:
-			show = false
-		var popups = hud.get("popups")
-		if typeof(popups) == TYPE_ARRAY:
-			for entry in popups:
-				if entry != POPUP_ID:
-					show = false
-		var options = get_node_or_null("/root/OptionsMenu")
-		if options != null and options.get("open") == true:
-			show = false
-	# everything in the game's own font, the same as the other mods
-	if show and not theme_applied:
-		theme_applied = true
-		var main = hud.get_node_or_null("main")
-		if main != null and main.theme != null:
-			for control in [button, menu, toast] + themed:
-				control.theme = main.theme
-	if not show and menu.visible:
-		_close_menu()
-	if not show:
-		pressed = false
-		dragging = false
-	button.visible = show
 
 
 func _typing():
 	var hud = _get_hud()
-	if hud != null and hud.get("using_chat") == true:
-		return true
-	var focus = button.get_focus_owner() if button != null else null
-	return focus != null and focus is LineEdit
-
-
-func _load_config():
-	var file = File.new()
-	if not file.file_exists(CONFIG_PATH) or file.open(CONFIG_PATH, File.READ) != OK:
-		return
-	var data = parse_json(file.get_as_text())
-	file.close()
-	if typeof(data) == TYPE_DICTIONARY and data.has("x") and data.has("y"):
-		button.rect_position = Vector2(float(data["x"]), float(data["y"]))
-
-
-func _save_config():
-	var file = File.new()
-	if file.open(CONFIG_PATH, File.WRITE) != OK:
-		return
-	file.store_string(to_json({"x": button.rect_position.x, "y": button.rect_position.y}))
-	file.close()
-
-
-func _add_tooltip(control, header, body):
-	var scene = load("res://Scenes/Singletons/Tooltips/tooltip_node.tscn") if ResourceLoader.exists("res://Scenes/Singletons/Tooltips/tooltip_node.tscn") else null
-	if scene == null or get_node_or_null("/root/Tooltip") == null:
-		control.hint_tooltip = header
-		return
-	var tip = scene.instance()
-	tip.header = "[color=#6a4420]" + header + "[/color]"
-	tip.body = body
-	tip.mouse_filter = Control.MOUSE_FILTER_PASS
-	control.add_child(tip)
+	return hud != null and hud.get("using_chat") == true
 
 
 func _build_ui():
 	layer = CanvasLayer.new()
 	layer.layer = 3
 	add_child(layer)
-
-	button = Control.new()
-	button.rect_size = Vector2(34, 34)
-	button.rect_min_size = Vector2(34, 34)
-	button.rect_position = DEFAULT_BUTTON_POS
-	button.mouse_filter = Control.MOUSE_FILTER_STOP
-	button.visible = false
-	button.connect("draw", self, "_draw_button")
-	button.connect("gui_input", self, "_on_button_input")
-	button.connect("mouse_entered", self, "_on_button_hover", [true])
-	button.connect("mouse_exited", self, "_on_button_hover", [false])
-	layer.add_child(button)
-	_add_tooltip(button, "CampingSet", "Click for the tent and the s'mores table (or press T), drag to move this button")
-
-	menu = _panel(0.75)
-	menu.visible = false
-	menu.mouse_filter = Control.MOUSE_FILTER_STOP
-	var column = _column(menu)
-	var head = HBoxContainer.new()
-	head.add_constant_override("separation", 8)
-	column.add_child(head)
-	var title = Label.new()
-	title.text = "CampingSet"
-	title.add_color_override("font_color", Color(0.75, 0.95, 1.0))
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
-	menu_count = Label.new()
-	menu_count.add_color_override("font_color", Color(1, 1, 1, 0.7))
-	head.add_child(menu_count)
-	head.add_child(_button("x", "_close_menu"))
-	menu_status = Label.new()
-	menu_status.add_color_override("font_color", Color(1, 1, 1, 0.8))
-	column.add_child(menu_status)
-	menu_tent = _button("Pitch a tent", "_on_tent_pressed")
-	column.add_child(menu_tent)
-	menu_table = _button("Set up a s'mores table", "_on_table_pressed")
-	column.add_child(menu_table)
-	menu_away = _button("Put away what I'm holding", "_on_away_pressed")
-	column.add_child(menu_away)
-	menu_help = Label.new()
-	menu_help.text = "Tent: stand at the door, press E.\nS'mores: press E at the table, toast over a campfire."
-	menu_help.add_color_override("font_color", Color(1, 1, 1, 0.6))
-	column.add_child(menu_help)
-
 	toast = _panel(0.65)
 	toast.visible = false
 	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -449,15 +231,6 @@ func _column(panel):
 	c.add_constant_override("separation", 6)
 	_margin(panel).add_child(c)
 	return c
-
-
-func _button(text, method):
-	var b = Button.new()
-	b.text = text
-	b.focus_mode = Control.FOCUS_NONE
-	b.connect("pressed", self, method)
-	_glass_button(b)
-	return b
 
 
 # a box on screen just above a point in the world
@@ -501,38 +274,17 @@ func _get_hud():
 	return hud
 
 
-# nothing of the game's is open (my own menu can be, when asked)
-func _hud_free(allow_mine = false):
+# nothing of the game's is open
+func _hud_free(_allow_mine = false):
 	var hud = _get_hud()
 	if hud == null:
 		return false
 	if hud.get("menu") != 0 or hud.get("hud_hidden") == true or hud.get("using_chat") == true:
 		return false
 	var popups = hud.get("popups")
-	if typeof(popups) == TYPE_ARRAY:
-		for entry in popups:
-			if not (allow_mine and entry == POPUP_ID):
-				return false
+	if typeof(popups) == TYPE_ARRAY and not popups.empty():
+		return false
 	return true
-
-
-# while the menu is open the game ignores its keys
-func _lock_hud():
-	var hud = _get_hud()
-	if hud == null:
-		return
-	var popups = hud.get("popups")
-	if typeof(popups) == TYPE_ARRAY and not popups.has(POPUP_ID):
-		popups.append(POPUP_ID)
-	locked_hud = hud
-
-
-func _unlock_hud():
-	if locked_hud != null and is_instance_valid(locked_hud):
-		var popups = locked_hud.get("popups")
-		if typeof(popups) == TYPE_ARRAY:
-			popups.erase(POPUP_ID)
-	locked_hud = null
 
 
 # the Wolfpark HUD's look: a see-through, softly outlined box, and its glassy buttons
@@ -549,16 +301,3 @@ func _glass(fill, edge, radius, shadow):
 	box.content_margin_top = 3
 	box.content_margin_bottom = 3
 	return box
-
-
-func _glass_button(b):
-	var edge = Color(0.55, 1.0, 1.0, 0.5)
-	b.add_stylebox_override("normal", _glass(Color(0.2, 0.9, 0.95, 0.16), edge, 8, 0))
-	b.add_stylebox_override("hover", _glass(Color(0.3, 1.0, 1.0, 0.30), Color(0.8, 1.0, 1.0, 0.8), 8, 0))
-	b.add_stylebox_override("pressed", _glass(Color(0.3, 1.0, 1.0, 0.45), Color(0.8, 1.0, 1.0, 0.9), 8, 0))
-	b.add_stylebox_override("disabled", _glass(Color(0.5, 0.5, 0.5, 0.12), Color(0.7, 0.7, 0.7, 0.25), 8, 0))
-	b.add_stylebox_override("focus", StyleBoxEmpty.new())
-	b.add_color_override("font_color", Color(1, 1, 1))
-	b.add_color_override("font_color_hover", Color(1, 1, 1))
-	b.add_color_override("font_color_pressed", Color(1, 1, 1))
-	b.add_color_override("font_color_disabled", Color(1, 1, 1, 0.4))

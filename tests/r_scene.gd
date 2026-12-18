@@ -1,7 +1,7 @@
 extends SceneTree
 
 # Renders pieces of the mod with the game's real player under xvfb.
-# env: SCENE=stick|tent|table|sleep|smore|all  CAM="x,y,z" LOOK="x,y,z" OUT=path  TOAST=0..100 FOV=40
+# env: SCENE=stick|tent|table|sleep|smore  CAM="x,y,z" LOOK="x,y,z" OUT=path  TOAST=0..100 FOV=40
 var frames = 0
 var out = ""
 var r
@@ -57,21 +57,28 @@ func run():
 		"smore":
 			main.camp.hold = {"kind": "smore", "mallow": true, "toast": toast, "bites": int(OS.get_environment("BITES")) if OS.get_environment("BITES") != "" else 0}
 		"tent":
-			main.tent.place_tent()
+			rig.prop(r["world"], "tent", 501, 2, Vector3(0, 0, -2.7))
 		"table":
-			main.camp.place_table()
-		"all":
-			main.tent.fake_place(player, 3.0)
+			rig.prop(r["world"], "table", 601, 2, Vector3(0, 0, -1.9))
+		"log":
+			rig.prop(r["world"], "log", 701, 2, Vector3(0, 0, -1.9))
+		"sit":
+			rig.prop(r["world"], "log", 701, 2, Vector3(0, 0, -1.9))
+			player.global_transform.origin = Vector3(-0.6, 1.0, -1.0)
 		"sleep":
-			main.tent.place_tent()
+			rig.prop(r["world"], "tent", 501, 2, Vector3(0, 0, -2.7))
 			other = rig.player(self, r["world"], 3, Vector3(0, 1.0, 0), r["hud"], false)
 	yield(create_timer(0.8), "timeout")
 	if scene == "sleep":
 		main.tent._read()
-		main.tent.sleep(2, 0)
+		main.tent.sleep(501, 0)
 		yield(create_timer(0.3), "timeout")
-	if OS.get_environment("HIDE") != "" and main.tent.tents.has(2):
-		var kids = main.tent.tents[2]["node"].get_children()
+	if scene == "sit":
+		main.logs._read()
+		main.logs.sit(701, 0, 1.0)
+		yield(create_timer(0.4), "timeout")
+	if OS.get_environment("HIDE") != "" and main.tent.tents.has(501):
+		var kids = main.tent.tents[501]["node"].get_children()
 		for i in range(4):
 			kids[i].visible = false
 	cam.global_transform.origin = vec("CAM", Vector3(0, 1.5, 4))

@@ -2,7 +2,7 @@
 # Run from this folder with:  godot --no-window -s pack.gd
 extends SceneTree
 
-const FILES = ["main.gd", "tent.gd", "camp.gd", "shapes.gd"]
+const FILES = ["main.gd", "tent.gd", "camp.gd", "log.gd", "spot.gd", "shapes.gd", "icons.gd", "tent.tres", "smores_table.tres", "log.tres", "tent_prop.tscn", "table_prop.tscn", "log_prop.tscn"]
 
 func _init():
 	var out = OS.get_environment("PCK_OUT")

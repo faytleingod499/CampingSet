@@ -20,13 +20,14 @@ extends Node
 
 const Shapes = preload("res://mods/CampingSet/shapes.gd")
 
-const TABLE_KEY = "campingset_table"
+const ACTOR_TYPE = "CampingSet.smores_table"
 const HOLD_KEY = "campingset_hold"
 
 const PLACE_AHEAD = 1.9      # the middle of a new table, in front of me
 const TABLE_LEN = 2.7
 const TABLE_DEPTH = 0.95
 const TABLE_TOP = 0.81       # the cloth, above the ground
+const Spot = preload("res://mods/CampingSet/spot.gd")
 const STATIONS = [
 	{"id": "sticks", "x": -1.0},
 	{"id": "mallows", "x": -0.5},
@@ -49,9 +50,9 @@ var main                     # the CampingSet main node
 var clock = 0.0
 var read_timer = 0.0
 var next_check = 0.0
-var tables = {}              # owner id -> {"pos", "yaw", "zone", "zone_owner", "text", "node", "stations"}
+var tables = {}              # actor id -> {"owner", "pos", "yaw", "zone", "node" (the table prop itself)}
 var holds = {}               # steam id -> what they hold (parsed), others only
-var my_table_text = ""
+var no_table_for = 0.0       # how long I have held table things with no table anywhere
 
 # what I hold
 var hold = {"kind": "", "mallow": false, "toast": 0.0, "bites": 0}
@@ -64,9 +65,6 @@ var heat = 0.0               # how hot the end of my stick is now, 0..1
 
 var shown = {}               # steam id -> {"node", "kind", "mallow", "bites", "mat", "flames", "sprite", "scene"}
 var materials = {}
-var prompt
-var prompt_key
-var prompt_label
 var prompt_station = ""
 var prompt_owner = 0
 var hud_panel
@@ -85,9 +83,7 @@ func _exit_tree():
 	for id in shown.keys():
 		_unshow(id)
 	shown = {}
-	my_table_text = ""
 	hold_text = ""
-	_write(TABLE_KEY, "")
 	_write(HOLD_KEY, "")
 
 
@@ -95,43 +91,19 @@ func busy_hands():
 	return hold["kind"] != ""
 
 
-# --- setting up and clearing the table ---
-
-func has_table():
-	return my_table_text != ""
-
-
-func place_table():
-	var me = _my_player()
-	if me == null:
-		return
-	var size = main._player_size(me)
-	var f = _facing(me)
-	var feet = me.global_transform.origin - Vector3.UP * 1.0 * size
-	var at = feet + f * PLACE_AHEAD * max(size, 0.8)
-	at.y = _ground_y(at, feet.y)
-	var yaw = atan2(f.x, f.z)   # the table's front (the -Z side) faces me
-	my_table_text = "1;%.2f;%.2f;%.2f;%.3f;%s;%d" % [at.x, at.y, at.z, yaw, str(me.get("current_zone")), int(me.get("current_zone_owner") if me.get("current_zone_owner") != null else -1)]
-	_write(TABLE_KEY, my_table_text)
-	main._show_toast("S'mores table set up! Press E by the sticks to start.")
-
-
-func remove_table():
-	my_table_text = ""
-	_write(TABLE_KEY, "")
-	main._show_toast("Table cleared away.")
-
-
-func _ground_y(at, fallback):
-	var world = get_tree().root.get_world()
-	var space = world.direct_space_state if world != null else null
-	if space == null:
-		return fallback
-	var hit = space.intersect_ray(at + Vector3.UP * 3.0, at + Vector3.DOWN * 6.0, [], 1)
-	return hit["position"].y if hit.has("position") else fallback
-
-
 # --- every frame ---
+
+# a stick or a pocketful from a table that is gone has nowhere to go back to: put it away after a moment
+func _check_table_left(delta):
+	var carrying = hold["kind"] == "stick" or graham or choc
+	if carrying and tables.empty() and clock > 3.0:
+		no_table_for += delta
+		if no_table_for > 2.0:
+			put_away()
+			main._show_toast("The table is gone, so your hands are empty.")
+	else:
+		no_table_for = 0.0
+
 
 func _process(delta):
 	clock += delta
@@ -141,11 +113,10 @@ func _process(delta):
 		_read()
 	if clock >= next_check:
 		next_check = clock + 3.0
-		if _read_mine(TABLE_KEY) != my_table_text:
-			_write(TABLE_KEY, my_table_text)
 		if _read_mine(HOLD_KEY) != hold_text:
 			_write(HOLD_KEY, hold_text)
 	var me = _my_player()
+	_check_table_left(delta)
 	_toast_step(me, delta)
 	_update_holds(me, delta)
 	_update_prompt(me)
@@ -156,51 +127,33 @@ func _read():
 	var wanted = {}
 	var my_id = _my_id()
 	var new_holds = {}
-	if my_table_text != "":
-		wanted[my_id] = my_table_text
+	# the tables are props of the game: every table actor that is alive
+	for actor in get_tree().get_nodes_in_group("actor"):
+		if not is_instance_valid(actor) or actor.get("actor_type") != ACTOR_TYPE or actor.is_queued_for_deletion():
+			continue
+		var aid = actor.get("actor_id")
+		if aid == null or int(aid) == 0:
+			continue
+		wanted[int(aid)] = actor
 	for player in get_tree().get_nodes_in_group("player"):
 		var id = player.get("owner_id")
 		if id == null or int(id) <= 0 or int(id) == my_id:
 			continue
-		var t = main.remote(int(id), TABLE_KEY)
-		if t.begins_with("1;"):
-			wanted[int(id)] = t
 		var h = parse_hold(main.remote(int(id), HOLD_KEY))
 		if h != null:
 			new_holds[int(id)] = h
 	holds = new_holds
-	for owner in tables.keys():
-		if not wanted.has(owner) or wanted[owner] != tables[owner]["text"]:
-			if is_instance_valid(tables[owner]["node"]):
-				tables[owner]["node"].queue_free()
-			tables.erase(owner)
-	for owner in wanted.keys():
-		if not tables.has(owner):
-			var s = parse_table(wanted[owner])
-			if s != null:
-				s["text"] = wanted[owner]
-				_build_table(owner, s)
-				tables[owner] = s
+	for aid in tables.keys():
+		if not wanted.has(aid) or wanted[aid] != tables[aid]["node"]:
+			tables.erase(aid)
+	for aid in wanted.keys():
+		if not tables.has(aid):
+			var actor = wanted[aid]
+			var s = {"owner": int(actor.get("owner_id")), "node": actor}
+			_build_table(actor, s)
+			tables[aid] = s
 
 
-func parse_table(text):
-	var b = text.split(";")
-	if b.size() < 7:
-		return null
-	var nums = []
-	for i in range(1, 5):
-		if not b[i].is_valid_float():
-			return null
-		var v = float(b[i])
-		if is_nan(v) or is_inf(v) or abs(v) > 5000.0:
-			return null
-		nums.append(v)
-	if not main.safe_zone(b[5]):
-		return null
-	return {"pos": Vector3(nums[0], nums[1], nums[2]), "yaw": nums[3], "zone": b[5], "zone_owner": int(b[6])}
-
-
-# what somebody else says they hold: "1;s;1;57;0"
 func parse_hold(text):
 	if text == "":
 		return null
@@ -273,13 +226,8 @@ func _make_materials():
 	materials["cloth"] = m
 
 
-func _build_table(owner, s):
-	var me = _my_player()
-	var parent = me.get_parent() if me != null else get_tree().root
-	var root = Spatial.new()
-	root.name = "CampingTable"
-	parent.add_child(root)
-	root.global_transform = Transform(Basis(Vector3.UP, s["yaw"]), s["pos"])
+func _build_table(actor, s):
+	var root = actor
 	var half = TABLE_LEN / 2.0
 	var dep = TABLE_DEPTH / 2.0
 	# top, legs, and a cross brace
@@ -572,23 +520,23 @@ func _station_action(id):
 	match id:
 		"sticks":
 			if k == "":
-				return ["Take a stick", true]
+				return ["Take a stick", true, "TAKE STICK"]
 			if k == "stick":
-				return ["Put the stick back", true]
+				return ["Put the stick back", true, "PUT STICK BACK"]
 		"mallows":
 			if k == "stick" and not hold["mallow"]:
-				return ["Put a marshmallow on your stick", true]
+				return ["Put a marshmallow on your stick", true, "ADD MARSHMALLOW"]
 		"plate":
 			if k == "stick" and hold["mallow"]:
 				if hold["toast"] >= MIN_TOAST and graham and choc:
-					return ["Make a s'more", true]
-				return ["Needs a toasted marshmallow, a graham cracker and chocolate", false]
+					return ["Make a s'more", true, "MAKE S'MORE"]
+				return ["Needs a toasted marshmallow, a graham cracker and chocolate", false, "MAKE S'MORE"]
 		"graham":
 			if k != "smore" and not graham:
-				return ["Take a graham cracker", true]
+				return ["Take a graham cracker", true, "TAKE GRAHAM CRACKER"]
 		"choc":
 			if k != "smore" and not choc:
-				return ["Take some chocolate", true]
+				return ["Take some chocolate", true, "TAKE CHOCOLATE"]
 	return null
 
 
@@ -652,10 +600,7 @@ func _input(event):
 		return
 	if main.tent != null and main.tent.slept_owner != 0:
 		return
-	if prompt_station != "" and prompt.visible and prompt_key.visible:
-		if do_station(prompt_station):
-			get_tree().set_input_as_handled()
-	elif hold["kind"] == "smore" and main._hud_free(true):
+	if hold["kind"] == "smore" and main._hud_free(true):
 		bite()
 		get_tree().set_input_as_handled()
 
@@ -669,17 +614,23 @@ func _sfx(id, pitch):
 func _update_prompt(me):
 	prompt_station = ""
 	prompt_owner = 0
-	if me == null or not main._hud_free() or (main.tent != null and main.tent.slept_owner != 0):
-		prompt.visible = false
-		return
-	var size = main._player_size(me)
-	var feet = me.global_transform.origin - Vector3.UP * 1.0 * size
+	var show = me != null and main._hud_free() and (main.tent == null or main.tent.slept_owner == 0)
+	var size = main._player_size(me) if me != null else 1.0
+	var feet = me.global_transform.origin - Vector3.UP * 1.0 * size if me != null else Vector3()
 	var best = REACH * max(size, 0.8)
-	var best_at = Vector3()
 	var best_action = null
+	var best_spot = null
 	for owner in tables.keys():
 		var t = tables[owner]
-		if not is_instance_valid(t["node"]) or not t["node"].visible:
+		if not is_instance_valid(t["node"]):
+			continue
+		if not t.has("spots") or not is_instance_valid(t["spots"][0]):
+			t["spots"] = []
+			for i in range(STATIONS.size()):
+				t["spots"].append(Spot.make(t["node"], self, STATIONS[i]["id"], Vector3(0.6, 1.4, 1.7), Vector3(STATIONS[i]["x"], TABLE_TOP + 0.4, 0), "INTERACT"))
+		for spot in t["spots"]:
+			spot.visible = false
+		if not show or not t["node"].visible:
 			continue
 		for i in range(STATIONS.size()):
 			var action = _station_action(STATIONS[i]["id"])
@@ -691,14 +642,25 @@ func _update_prompt(me):
 				best = d
 				prompt_station = STATIONS[i]["id"]
 				prompt_owner = owner
-				best_at = at + Vector3.UP * 0.45
 				best_action = action
-	if best_action == null:
-		prompt.visible = false
+				best_spot = t["spots"][i]
+	# only the nearest station is on, so the game's prompt always names the right one
+	if best_spot != null:
+		best_spot.text = best_action[2]
+		best_spot.visible = true
+
+
+# called by a station's spot when E is pressed on it
+func spot_used(key):
+	if main.tent != null and main.tent.slept_owner != 0:
 		return
-	prompt_key.visible = best_action[1]
-	prompt_label.text = best_action[0]
-	main._place_at(prompt, best_at)
+	var action = _station_action(key)
+	if action == null:
+		return
+	if not action[1]:
+		main._show_toast(action[0] + ".")
+		return
+	do_station(key)
 
 
 func _update_hud(me):
@@ -765,22 +727,6 @@ func _draw_meter():
 
 
 func _build_ui():
-	prompt = main._panel(0.55)
-	prompt.visible = false
-	prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var row = HBoxContainer.new()
-	row.add_constant_override("separation", 6)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	prompt.add_child(row)
-	prompt_key = Label.new()
-	prompt_key.text = "E"
-	prompt_key.add_color_override("font_color", Color(0.55, 1.0, 1.0))
-	row.add_child(prompt_key)
-	prompt_label = Label.new()
-	prompt_label.add_color_override("font_color", Color(1, 1, 1, 0.9))
-	row.add_child(prompt_label)
-	prompt.rect_scale = Vector2(0.85, 0.85)
-
 	hud_panel = main._panel(0.6)
 	hud_panel.visible = false
 	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -798,7 +744,6 @@ func _build_ui():
 	carry_label.align = Label.ALIGN_CENTER
 	carry_label.add_color_override("font_color", Color(1.0, 0.9, 0.6, 0.9))
 	col.add_child(carry_label)
-	main.themed.append(prompt)
 	main.themed.append(hud_panel)
 
 
@@ -814,12 +759,6 @@ func _player_of(id):
 		if is_instance_valid(player) and player.get("owner_id") != null and int(player.get("owner_id")) == int(id):
 			return player
 	return null
-
-
-func _facing(node):
-	var f = -node.global_transform.basis.z
-	f.y = 0
-	return f.normalized() if f.length() > 0.001 else Vector3(0, 0, -1)
 
 
 func _my_id():

@@ -31,22 +31,16 @@ func run():
 	check(camp.parse_hold("1;s;a;57;0") == null, "bad number")
 	check(camp.parse_hold("1;s;1;9999;9")["toast"] == 100.0, "toast clamped")
 	check(camp.parse_hold("1;m;1;5;9")["bites"] == 3, "bites clamped")
-	check(camp.parse_table("1;1;2;3;0.5;main_zone;-1") != null, "good table")
-	check(camp.parse_table("1;nan;2;3;0.5;main_zone;-1") == null, "nan table")
-	check(camp.parse_table("1;99999;2;3;0.5;main_zone;-1") == null, "far table")
-	check(camp.parse_table("1;1;2;3") == null, "short table")
-	check(tent.parse_tent("1;1;2;3;0.5;main_zone;-1") != null, "good tent")
-	check(tent.parse_tent("1;inf;2;3;0.5;main_zone;-1") == null, "inf tent")
-	check(tent.parse_tent("1;1;2;3;0.5;../x;-1") == null, "bad zone tent")
 
 	# ---- toast colors and words ----
 	check(camp.toast_word(0) != camp.toast_word(50), "words change")
 	check(camp.toast_color(0) != camp.toast_color(95), "colors change")
 
 	# ---- the table and the station flow ----
-	camp.place_table()
-	yield(create_timer(0.3), "timeout")
-	check(camp.tables.has(2), "table built")
+	rig.prop(r["world"], "table", 601, 2, Vector3(0, 0, -1.9))
+	yield(create_timer(0.4), "timeout")
+	check(camp.tables.has(601), "table prop found and built")
+	check(camp.tables[601]["node"].get_child_count() > 20, "table has its things on it")
 	check(camp.do_station("graham") == true and camp.graham, "pocket graham")
 	check(camp.do_station("choc") == true and camp.choc, "pocket chocolate")
 	check(camp.do_station("mallows") == false, "no marshmallow without a stick")
@@ -111,14 +105,17 @@ func run():
 	check(not camp.shown.has(5), "remote hold gone")
 
 	# ---- tents ----
-	camp.remove_table()
-	tent.place_tent()
-	yield(create_timer(0.3), "timeout")
-	check(tent.tents.has(2), "tent built")
-	tent.sleep(2, 0)
+	camp.tables[601]["node"].queue_free()
+	yield(create_timer(0.5), "timeout")
+	check(not camp.tables.has(601), "table prop gone")
+	var tent_prop = rig.prop(r["world"], "tent", 501, 2, Vector3(0, 0, -2.7))
 	yield(create_timer(0.4), "timeout")
-	check(tent.slept_owner == 2 and me.locked, "I sleep and am locked")
-	check(main.remote(2, "campingset_sleep") == "1;2;0", "sleep sent")
+	check(tent.tents.has(501), "tent prop found and built")
+	check(abs(abs(tent.tents[501]["yaw"]) - PI) < 0.01, "tent faces the way it was turned: %s" % tent.tents[501]["yaw"])
+	tent.sleep(501, 0)
+	yield(create_timer(0.4), "timeout")
+	check(tent.slept_owner == 501 and me.locked, "I sleep and am locked")
+	check(main.remote(2, "campingset_sleep") == "1;501;0", "sleep sent")
 	check(tent.lying.has(2), "my body is laid down")
 	var y0 = me.global_transform.origin.y
 	tent._wake(false)
@@ -127,31 +124,95 @@ func run():
 	check(main.remote(2, "campingset_sleep") == "", "sleep cleared")
 
 	# two sleepers on one bag: the lower steam id keeps it
-	main.fake[1] = {"campingset_sleep": "1;2;1"}
+	main.fake[1] = {"campingset_sleep": "1;501;1"}
 	other.owner_id = 1
 	yield(create_timer(1.3), "timeout")
-	tent.sleep(2, 1)
+	tent.sleep(501, 1)
 	yield(create_timer(1.3), "timeout")
 	check(tent.slept_owner == 0, "lost the bag to the lower id")
 	main.fake[1] = {}
-	main.fake[9] = {"campingset_sleep": "1;2;0"}
+	main.fake[9] = {"campingset_sleep": "1;501;0"}
 	other.owner_id = 9
 	yield(create_timer(1.3), "timeout")
-	check(tent.beds.get("2:0", 0) == 9, "other player holds bag 0")
-	tent.sleep(2, 1)
+	check(tent.beds.get("501:0", 0) == 9, "other player holds bag 0")
+	tent.sleep(501, 1)
 	yield(create_timer(0.4), "timeout")
-	check(tent.slept_owner == 2 and tent.slept_bag == 1, "two in one tent")
-	tent.remove_tent()
+	check(tent.slept_owner == 501 and tent.slept_bag == 1, "two in one tent")
+	tent_prop.queue_free()
 	yield(create_timer(1.3), "timeout")
-	check(tent.slept_owner == 0 and not tent.tents.has(2), "tent gone wakes me")
+	check(tent.slept_owner == 0 and not tent.tents.has(501), "tent gone wakes me")
 
 	# can't sleep with a stick in hand
-	tent.place_tent()
-	yield(create_timer(0.3), "timeout")
+	rig.prop(r["world"], "tent", 502, 2, Vector3(0, 0, -2.7))
+	rig.prop(r["world"], "table", 602, 2, Vector3(6, 0, -2.0))
+	yield(create_timer(0.6), "timeout")
 	camp.do_station("sticks")
-	tent.sleep(2, 0)
+	tent.sleep(502, 0)
 	check(tent.slept_owner == 0, "no sleeping with hands full")
+	# the table goes away while I hold a stick: the stick goes away too
+	camp.main.clock = 10.0
+	camp.tables[602]["node"].queue_free()
+	yield(create_timer(3.2), "timeout")
+	check(camp.hold["kind"] == "", "stick put away when no table is left")
 	camp.put_away()
+
+	# ---- the game's own [E] prompts ----
+	var spot_tent = rig.prop(r["world"], "tent", 503, 2, Vector3(20, 0, -2.7))
+	var spot_table = rig.prop(r["world"], "table", 603, 2, Vector3(30, 0, -1.9))
+	var logp = rig.prop(r["world"], "log", 701, 2, Vector3(40, 0, -1.9), PI)
+	yield(create_timer(0.6), "timeout")
+	me.global_transform.origin = Vector3(20, 1.0, 0.0)
+	yield(create_timer(0.5), "timeout")
+	var tspot = tent.tents[503]["spot"]
+	check(tspot.is_in_group("interactable") and tspot.visible and tspot.text == "SLEEP", "tent shows the game's SLEEP prompt at the door")
+	me.global_transform.origin = Vector3(20, 1.0, 12.0)
+	yield(create_timer(0.5), "timeout")
+	check(not tspot.visible, "tent prompt off when far")
+	me.global_transform.origin = Vector3(31, 1.0, -1.5)
+	yield(create_timer(0.5), "timeout")
+	var shown_spots = 0
+	var one = null
+	for s in camp.tables[603]["spots"]:
+		if s.visible:
+			shown_spots += 1
+			one = s
+	check(shown_spots == 1 and one.text == "TAKE STICK", "table shows one prompt: TAKE STICK")
+	camp.spot_used("sticks")
+	check(camp.hold["kind"] == "stick", "pressing E on the spot takes a stick")
+	camp.put_away()
+	# the log
+	me.global_transform.origin = Vector3(40.6, 1.0, -1.0)
+	yield(create_timer(0.5), "timeout")
+	var lspot = main.logs.logs[701]["spot"]
+	check(lspot.visible and lspot.text == "SIT", "log shows the game's SIT prompt")
+	main.logs.clock += 1.0
+	main.logs.spot_used("701")
+	yield(create_timer(0.3), "timeout")
+	check(main.logs.seat_owner == 701 and me.sitting, "I sit on the log")
+	check(main.remote(2, "campingset_sit") == "1;701;%d" % main.logs.seat_slot, "seat sent: " + main.remote(2, "campingset_sit"))
+	check(not lspot.visible, "no prompt while seated")
+	var hip = me.global_transform.origin
+	check(hip.y > 0.5 and hip.y < 1.6, "sitting at the log height: %s" % hip.y)
+	# two to a log: another player takes the other seat, a third finds it full
+	main.fake[9] = {"campingset_sit": "1;701;%d" % (1 - main.logs.seat_slot)}
+	var o2 = rig.player(self, r["world"], 9, Vector3(45, 1, 5))
+	yield(create_timer(1.3), "timeout")
+	check(main.logs.seats.size() == 2, "both seats are taken: " + str(main.logs.seats.keys()))
+	main.logs.clock += 1.0
+	main.logs._stand(false)
+	yield(create_timer(0.4), "timeout")
+	check(main.logs.seat_owner == 0 and not me.sitting, "standing up")
+	check(main.remote(2, "campingset_sit") == "", "seat cleared")
+	check(me.global_transform.origin.y > -0.5, "stand lands above the floor")
+	yield(create_timer(0.4), "timeout")
+	check(lspot.visible and lspot.text == "SIT", "one seat is still free: SIT")
+	main.fake[9] = {"campingset_sit": "1;701;0"}
+	main.fake[8] = {"campingset_sit": "1;701;1"}
+	var o3 = rig.player(self, r["world"], 8, Vector3(46, 1, 5))
+	yield(create_timer(1.3), "timeout")
+	check(lspot.visible and lspot.text == "LOG FULL", "full log says LOG FULL")
+	main.fake.erase(9)
+	main.fake.erase(8)
 
 	print("logic: %d passed, %d failed" % [passes, fails])
 	quit(1 if fails > 0 else 0)
