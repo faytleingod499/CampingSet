@@ -1,0 +1,10 @@
+{
+    "Id": "CampingSet",
+    "PackPath": "CampingSet.pck",
+    "Metadata": {
+        "Name": "CampingSet",
+        "Author": "Fayt",
+        "Version": "1.0.0",
+        "Description": "Pitch a two-person tent to sleep in, and set out a s'mores table: take a stick, add a marshmallow, toast it over a campfire, make a s'more. This mod was coded with AI."
+    }
+}

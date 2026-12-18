@@ -1,0 +1,9 @@
+{
+    "name": "CampingSet",
+    "version_number": "1.0.0",
+    "website_url": "https://github.com/faytleingod499/CampingSet",
+    "description": "Pitch a two-person tent to sleep in, and set out a s'mores table: take a stick, add a marshmallow, toast it over a campfire, make a s'more. This mod was coded with AI.",
+    "dependencies": [
+        "NotNet-GDWeave-2.0.14"
+    ]
+}
