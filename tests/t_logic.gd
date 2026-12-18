@@ -214,6 +214,24 @@ func run():
 	main.fake.erase(9)
 	main.fake.erase(8)
 
+	# names over the table, the box above the hotbar, bags close together
+	check(camp.name_labels.size() == 5, "a name label for each of the five things on the table")
+	camp.graham = true
+	camp.choc = true
+	camp.hold = {"kind": "stick", "mallow": true, "toast": 10.0, "bites": 0}
+	camp._update_hud(me)
+	var hb = main._get_hud().hotbar
+	check(hb != null and camp.hud_panel.visible, "box shows with a stick and things in my pocket")
+	if hb != null and camp.hud_panel.visible:
+		var bottom = camp.hud_panel.rect_position.y + camp.hud_panel.get_combined_minimum_size().y * camp.HUD_SCALE
+		check(bottom <= hb.get_global_rect().position.y and bottom > hb.get_global_rect().position.y - 40, "box sits just above the hotbar: %s vs %s" % [bottom, hb.get_global_rect().position.y])
+	camp.hold = {"kind": "", "mallow": false, "toast": 0.0, "bites": 0}
+	camp.graham = false
+	camp.choc = false
+	camp._update_hud(me)
+	check(not camp.hud_panel.visible, "box hidden with nothing to show")
+	check(main.tent.BAG_X[1] - main.tent.BAG_X[0] < 1.0, "the two bags are close together")
+
 	# the scene made in code (the fallback for Lure) is a real prop
 	var made = main._actor_scene("tent").instance()
 	check(made is KinematicBody and made.get("delete_on_owner_disconnect") == true and made.has_method("_deinstantiate"), "scene made in code is a prop actor")

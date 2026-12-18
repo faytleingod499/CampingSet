@@ -26,10 +26,16 @@ const HALF_W = 1.55          # the tent is this wide at the ground, each side of
 const HALF_L = 1.85          # and this long, each way from the middle
 const HEIGHT = 2.15          # the ridge
 const PLACE_AHEAD = 2.7      # the middle of a new tent, in front of me (the door is then a step away)
-const BAG_X = [-0.62, 0.62]  # the two sleeping bags
+const BAG_X = [-0.36, 0.36]  # the two sleeping bags, close together
 const BAG_Z = 0.05
-const BAG_TOP = 0.2          # the top of a bag above the ground
-const LIE_UP = 0.24          # my hips above the bag (times my size)
+const BAG_R = 0.3            # a bag is a squashed tube: this wide each side...
+const BAG_FLAT = 0.42        # ...and flattened to this fraction of that in height
+const BAG_Y = 0.11
+const BAG_TOP = 0.236        # the top of a bag above the ground (BAG_Y + BAG_R * BAG_FLAT)
+const THICK_HEAD = 0.36      # how thick a lying body is around its bones (times my size)
+const THICK_BODY = 0.14
+const THICK_LIMB = 0.06
+const SIDE_UP = 0.19         # the middle of a body lying on its side, above the bag (times my size)
 const Spot = preload("res://mods/CampingSet/spot.gd")
 const ENTER_SIDE = 0.8       # how far outside the tent walls the "E  Sleep" prompt shows
 const ENTER_FRONT = 1.4      # and in front of the door
@@ -53,8 +59,6 @@ var lying = {}               # steam id -> skeleton I'm laying down
 var zzz = {}                 # steam id -> {"node", "sprites"}
 var prompt_owner = 0
 var prompt_bag = -1
-var hud_panel
-var hint_label
 var materials = {}
 var z_texture = null
 
@@ -62,7 +66,6 @@ var z_texture = null
 func _ready():
 	process_priority = 100   # after the players have moved, so the bed has the last word
 	_make_materials()
-	_build_ui()
 
 
 func _exit_tree():
@@ -103,7 +106,6 @@ func _process(delta):
 		if _read_mine(SLEEP_KEY) != bed_text:
 			_write(SLEEP_KEY, bed_text)
 	_update_prompt()
-	_update_hud()
 
 
 func _physics_process(delta):
@@ -147,7 +149,6 @@ func _read():
 	if slept_owner != 0:
 		var mine = str(slept_owner) + ":" + str(slept_bag)
 		if new_beds.has(mine) and new_beds[mine] < my_id:
-			main._show_toast("Someone else was already in that bed.")
 			_wake(false)
 		else:
 			new_beds[mine] = my_id
@@ -254,11 +255,11 @@ func _build_tent(actor, s):
 	# two sleeping bags with a pillow each, head at the back
 	for slot in range(2):
 		var x = BAG_X[slot]
-		var bag = Shapes.cyl(root, 0.4, 0.4, 1.95, Vector3(x, 0.11, BAG_Z), materials["bag" + str(slot)], Vector3(PI / 2.0, 0, 0), 12)
-		bag.scale = Vector3(1.0, 1.0, 0.42)   # squashed flat
+		var bag = Shapes.cyl(root, BAG_R, BAG_R, 1.95, Vector3(x, BAG_Y, BAG_Z), materials["bag" + str(slot)], Vector3(PI / 2.0, 0, 0), 12)
+		bag.scale = Vector3(1.0, 1.0, BAG_FLAT)   # squashed flat
 		bag.name = "Bag" + str(slot)
-		Shapes.box(root, Vector3(0.62, 0.05, 0.5), Vector3(x, 0.215, BAG_Z - 0.62), materials["fold"], Vector3(0.0, 0.0, 0.0))
-		var pillow = Shapes.ball(root, 0.2, Vector3(x, 0.24, BAG_Z + 0.78), materials["pillow"], Vector3(1.0, 0.45, 0.8), 10)
+		Shapes.box(root, Vector3(0.46, 0.05, 0.5), Vector3(x, BAG_TOP - 0.02, BAG_Z - 0.62), materials["fold"], Vector3(0.0, 0.0, 0.0))
+		var pillow = Shapes.ball(root, 0.17, Vector3(x, BAG_TOP + 0.02, BAG_Z + 0.78), materials["pillow"], Vector3(1.0, 0.6, 0.9), 10)
 		pillow.name = "Pillow" + str(slot)
 
 	# a warm little light inside while somebody's in there
@@ -313,8 +314,8 @@ func _dress(owner, me, now):
 	s["light"].visible = s["light"].light_energy > 0.02
 
 
-# The body lies down on its back where the bag is. Done with a pose on the pelvis (like the swing and the hugs),
-# so the game's player, camera and collision are left alone.
+# The body lies down on its side where the bag is, head to the back, facing the other bag. Done with a pose on the
+# pelvis (like the swing and the hugs), so the game's player, camera and collision are left alone.
 func _lie(rider, s, slot, mine):
 	if rider == null or not is_instance_valid(rider):
 		return null
@@ -325,15 +326,26 @@ func _lie(rider, s, slot, mine):
 	if pelvis < 0:
 		return null
 	var size = main._player_size(rider)
-	var bob = sin(clock * 1.7 + slot) * 0.008
-	var target = _bag_point(s, slot) + Vector3.UP * (LIE_UP * size + bob)
+	var bob = sin(clock * 1.7 + slot) * 0.006 * size
 	var rest = sk.get_bone_global_pose_no_override(pelvis)
 	var here = sk.global_transform.xform(rest.origin)
+	# head toward the back of the tent, face toward the other bag
+	var tent = s["node"].global_transform.basis.orthonormalized()
+	var head = tent.z.normalized()
+	var face = tent.x.normalized() * (1.0 if slot == 0 else -1.0)
+	var target_basis = Basis(head.cross(-face), head, -face)
+	var turn_basis = target_basis * rider.global_transform.basis.orthonormalized().inverse()
+	# the lowest part of the lying body (each bone with some thickness), so it rests on the bag at any size
+	var low = 0.0
+	for i in range(sk.get_bone_count()):
+		var p = turn_basis.xform(sk.global_transform.xform(sk.get_bone_global_pose_no_override(i).origin) - here)
+		var thick = THICK_HEAD if i == sk.find_bone("head") else (THICK_BODY if i <= 1 else THICK_LIMB)
+		low = min(low, p.y - thick * size)
+	var target = _bag_point(s, slot) + Vector3.UP * (-low + bob)
 	if mine:
 		rider.global_transform.origin += target - here
 		here = target
-	var axis = s["node"].global_transform.basis.x.normalized()
-	var turn = Transform(Basis(), here) * Transform(Basis(axis, PI / 2.0), Vector3()) * Transform(Basis(), -here)
+	var turn = Transform(Basis(), here) * Transform(turn_basis, Vector3()) * Transform(Basis(), -here)
 	var W = sk.global_transform
 	var rebase = W.affine_inverse() * turn * W
 	sk.set_bone_global_pose_override(pelvis, rebase * rest, 1.0, true)
@@ -355,7 +367,6 @@ func sleep(owner, slot):
 	if me == null or not tents.has(owner) or slept_owner != 0:
 		return
 	if main.camp != null and main.camp.busy_hands():
-		main._show_toast("Put down what you're holding first.")
 		return
 	if main.logs != null and main.logs.seat_owner != 0:
 		return
@@ -472,31 +483,6 @@ func _update_prompt():
 func spot_used(_key):
 	if prompt_owner != 0 and clock - woke_at > 0.4:
 		sleep(prompt_owner, prompt_bag)
-
-
-func _update_hud():
-	if slept_owner == 0 or not main._hud_free(true):
-		hud_panel.visible = false
-		return
-	hud_panel.visible = true
-	hint_label.text = "Zzz...   E: wake up"
-	hud_panel.rect_size = Vector2()
-	var size = hud_panel.get_viewport_rect().size
-	var own = hud_panel.get_combined_minimum_size()
-	hud_panel.rect_scale = Vector2(0.8, 0.8)
-	hud_panel.rect_position = Vector2((size.x - own.x * 0.8) / 2.0, size.y * 0.8 - own.y * 0.8)   # sits above the hotbar
-
-
-func _build_ui():
-	hud_panel = main._panel(0.6)
-	hud_panel.visible = false
-	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var col = main._column(hud_panel)
-	hint_label = Label.new()
-	hint_label.align = Label.ALIGN_CENTER
-	hint_label.add_color_override("font_color", Color(1, 1, 1, 0.9))
-	col.add_child(hint_label)
-	main.themed.append(hud_panel)
 
 
 # --- the Zs over everyone asleep ---

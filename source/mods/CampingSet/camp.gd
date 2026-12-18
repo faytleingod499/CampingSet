@@ -28,12 +28,17 @@ const TABLE_LEN = 2.7
 const TABLE_DEPTH = 0.95
 const TABLE_TOP = 0.81       # the cloth, above the ground
 const Spot = preload("res://mods/CampingSet/spot.gd")
+# "tip" is how far above the cloth its label points; "stem" is the length of the arrow, so neighbors don't overlap
 const STATIONS = [
-	{"id": "sticks", "x": -1.0},
-	{"id": "mallows", "x": -0.5},
-	{"id": "plate", "x": 0.0},
-	{"id": "graham", "x": 0.5},
-	{"id": "choc", "x": 1.0}]
+	{"id": "sticks", "x": -1.0, "name": "STICKS", "tip": 0.7, "stem": 30},
+	{"id": "mallows", "x": -0.5, "name": "MARSHMALLOWS", "tip": 0.2, "stem": 80},
+	{"id": "plate", "x": 0.0, "name": "PLATE", "tip": 0.1, "stem": 30},
+	{"id": "graham", "x": 0.5, "name": "GRAHAM CRACKERS", "tip": 0.2, "stem": 80},
+	{"id": "choc", "x": 1.0, "name": "CHOCOLATE", "tip": 0.15, "stem": 30}]
+const HUD_SCALE = 0.8        # the box with the toast slider and the pocket list
+const HUD_GAP = 10.0         # pixels between that box and the top of the hotbar
+const LABEL_SCALE = 1.0
+const LABEL_RANGE = 9.0      # the names show when a table is this near
 const REACH = 0.95           # how near a station I need to stand (times my size, flat distance)
 
 const STICK_LEN = 1.05       # how far the end of the stick is from my hand
@@ -67,8 +72,8 @@ var shown = {}               # steam id -> {"node", "kind", "mallow", "bites", "
 var materials = {}
 var prompt_station = ""
 var prompt_owner = 0
+var name_labels = []
 var hud_panel
-var hint_label
 var carry_label
 var meter
 
@@ -100,7 +105,6 @@ func _check_table_left(delta):
 		no_table_for += delta
 		if no_table_for > 2.0:
 			put_away()
-			main._show_toast("The table is gone, so your hands are empty.")
 	else:
 		no_table_for = 0.0
 
@@ -120,6 +124,7 @@ func _process(delta):
 	_toast_step(me, delta)
 	_update_holds(me, delta)
 	_update_prompt(me)
+	_update_labels(me)
 	_update_hud(me)
 
 
@@ -548,14 +553,12 @@ func do_station(id):
 		"sticks":
 			if hold["kind"] == "":
 				hold = {"kind": "stick", "mallow": false, "toast": 0.0, "bites": 0}
-				main._show_toast("Got a stick. Next: a marshmallow.")
 			else:
 				hold = {"kind": "", "mallow": false, "toast": 0.0, "bites": 0}
 			_sfx("equip", 0.9)
 		"mallows":
 			hold["mallow"] = true
 			hold["toast"] = 0.0
-			main._show_toast("Marshmallow on! Now hold it over a campfire.")
 			_sfx("equip", 1.3)
 		"graham":
 			graham = true
@@ -568,7 +571,6 @@ func do_station(id):
 			hold = {"kind": "smore", "mallow": true, "toast": t, "bites": 0}
 			graham = false
 			choc = false
-			main._show_toast("A " + toast_word(t) + " s'more! E to take a bite.")
 			_sfx("equip", 1.5)
 	_publish(true)
 	return true
@@ -581,7 +583,6 @@ func bite():
 	_sfx("jump", 1.7)
 	if hold["bites"] >= 3:
 		hold = {"kind": "", "mallow": false, "toast": 0.0, "bites": 0}
-		main._show_toast("Yum! That's a good s'more.")
 	_publish(true)
 	return true
 
@@ -658,7 +659,6 @@ func spot_used(key):
 	if action == null:
 		return
 	if not action[1]:
-		main._show_toast(action[0] + ".")
 		return
 	do_station(key)
 
@@ -670,39 +670,84 @@ func _update_hud(me):
 		carrying.append("graham cracker")
 	if choc:
 		carrying.append("chocolate")
-	if (k == "" and carrying.empty()) or not main._hud_free(true) or (main.tent != null and main.tent.slept_owner != 0):
+	var meter_on = k == "stick" and hold["mallow"]
+	var calm = main._hud_free(true) and (main.tent == null or main.tent.slept_owner == 0)
+	if not calm or (carrying.empty() and not meter_on):
 		hud_panel.visible = false
 		return
 	hud_panel.visible = true
-	var line = ""
-	if k == "stick":
-		if not hold["mallow"]:
-			line = "Take a marshmallow from the table for your stick."
-		elif hold["toast"] >= BURNT:
-			line = "Oh no, it's on fire! Take a new stick, or make a charcoal s'more."
-		elif hold["toast"] >= MIN_TOAST and not (graham and choc):
-			line = "Nice! Now get a graham cracker and some chocolate, then go to the plate."
-		elif hold["toast"] >= MIN_TOAST:
-			line = "Go to the plate in the middle of the table and press E."
-		elif campfires(me.get("current_zone") if me != null else null).empty():
-			line = "Put down a campfire, then hold your marshmallow over it."
-		else:
-			line = "Hold your marshmallow over the flames."
-	elif k == "smore":
-		line = "E: take a bite"
-	else:
-		line = "Take a stick from the table to start."
-	hint_label.text = line
-	carry_label.text = ("In your pocket: " + PoolStringArray(carrying).join(" and ")) if not carrying.empty() else ""
+	carry_label.text = "In your pocket: " + PoolStringArray(carrying).join(" and ")
 	carry_label.visible = not carrying.empty()
-	meter.visible = k == "stick" and hold["mallow"]
-	if meter.visible:
+	meter.visible = meter_on
+	if meter_on:
 		meter.update()
-	hud_panel.rect_size = Vector2()
-	var size = hud_panel.get_viewport_rect().size
-	var own = hud_panel.get_combined_minimum_size()
-	hud_panel.rect_scale = Vector2(0.8, 0.8)
-	hud_panel.rect_position = Vector2((size.x - own.x * 0.8) / 2.0, size.y * 0.8 - own.y * 0.8)   # sits above the hotbar
+	_place_hud(hud_panel)
+
+
+# a box just above the game's hotbar, in the middle
+func _place_hud(panel):
+	panel.rect_size = Vector2()
+	var size = panel.get_viewport_rect().size
+	var own = panel.get_combined_minimum_size()
+	panel.rect_scale = Vector2(HUD_SCALE, HUD_SCALE)
+	panel.rect_position = Vector2((size.x - own.x * HUD_SCALE) / 2.0, main.hud_top() - HUD_GAP - own.y * HUD_SCALE)
+
+
+# --- the names over the table, each with an arrow pointing down at its things ---
+
+func _update_labels(me):
+	var near = null
+	if me != null and main._hud_free() and (main.tent == null or main.tent.slept_owner == 0):
+		var best = LABEL_RANGE
+		for owner in tables.keys():
+			var t = tables[owner]
+			if not is_instance_valid(t["node"]) or not t["node"].visible:
+				continue
+			var d = (t["node"].global_transform.origin - me.global_transform.origin).length()
+			if d < best:
+				best = d
+				near = t
+	for i in range(STATIONS.size()):
+		var label = name_labels[i]
+		if near == null:
+			label.visible = false
+			continue
+		var at = near["node"].global_transform.xform(Vector3(STATIONS[i]["x"], TABLE_TOP + STATIONS[i]["tip"], 0))
+		main._place_at(label, at)
+
+
+class Arrow extends Control:
+	var shade = Color(0.75, 1.0, 1.0, 0.95)
+	func _draw():
+		var w = rect_size.x
+		var h = rect_size.y
+		draw_line(Vector2(w / 2.0, 0), Vector2(w / 2.0, h - 7), shade, 2.0)
+		draw_colored_polygon(PoolVector2Array([Vector2(w / 2.0 - 6, h - 9), Vector2(w / 2.0 + 6, h - 9), Vector2(w / 2.0, h)]), shade)
+
+
+func _build_labels():
+	for i in range(STATIONS.size()):
+		var box = VBoxContainer.new()
+		box.add_constant_override("separation", 0)
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.visible = false
+		var panel = main._panel(0.55)
+		panel.get_parent().remove_child(panel)
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var l = Label.new()
+		l.text = STATIONS[i]["name"]
+		l.align = Label.ALIGN_CENTER
+		l.add_color_override("font_color", Color(1, 1, 1, 0.95))
+		main._margin(panel).add_child(l)
+		box.add_child(panel)
+		var arrow = Arrow.new()
+		arrow.rect_min_size = Vector2(20, STATIONS[i]["stem"])
+		arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(arrow)
+		box.rect_scale = Vector2(LABEL_SCALE, LABEL_SCALE)
+		main.layer.add_child(box)
+		main.themed.append(box)
+		name_labels.append(box)
 
 
 # the marshmallow's toasting as a bar: white to gold to brown to black, with a mark where it's best
@@ -737,15 +782,12 @@ func _build_ui():
 	meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	meter.connect("draw", self, "_draw_meter")
 	col.add_child(meter)
-	hint_label = Label.new()
-	hint_label.align = Label.ALIGN_CENTER
-	hint_label.add_color_override("font_color", Color(1, 1, 1, 0.9))
-	col.add_child(hint_label)
 	carry_label = Label.new()
 	carry_label.align = Label.ALIGN_CENTER
 	carry_label.add_color_override("font_color", Color(1.0, 0.9, 0.6, 0.9))
 	col.add_child(carry_label)
 	main.themed.append(hud_panel)
+	_build_labels()
 
 
 # --- helpers ---

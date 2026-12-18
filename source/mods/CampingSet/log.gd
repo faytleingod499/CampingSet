@@ -35,14 +35,11 @@ var materials = {}
 var prompt_owner = 0
 var prompt_slot = -1
 var prompt_side = 1.0
-var hud_panel
-var hint_label
 
 
 func _ready():
 	process_priority = 100   # after the players have moved, so the seat has the last word
 	_make_materials()
-	_build_ui()
 
 
 func _exit_tree():
@@ -63,7 +60,6 @@ func _process(delta):
 		if _read_mine(SIT_KEY) != seat_text:
 			_write(SIT_KEY, seat_text)
 	_update_prompt()
-	_update_hud()
 
 
 func _physics_process(_delta):
@@ -104,7 +100,6 @@ func _read():
 	if seat_owner != 0:
 		var mine = str(seat_owner) + ":" + str(seat_slot)
 		if new_seats.has(mine) and new_seats[mine] < my_id:
-			main._show_toast("Someone else was already sitting there.")
 			_stand(false)
 		else:
 			new_seats[mine] = my_id
@@ -282,32 +277,6 @@ func _update_prompt():
 func spot_used(_key):
 	if prompt_owner != 0 and clock - woke_at > 0.4:
 		sit(prompt_owner, prompt_slot, prompt_side)
-
-
-func _update_hud():
-	if seat_owner == 0 or not main._hud_free(true):
-		hud_panel.visible = false
-		return
-	hud_panel.visible = true
-	var smore = main.camp != null and main.camp.hold["kind"] == "smore"
-	hint_label.text = "Space: stand up" if smore else "E: stand up"
-	hud_panel.rect_size = Vector2()
-	var size = hud_panel.get_viewport_rect().size
-	var own = hud_panel.get_combined_minimum_size()
-	hud_panel.rect_scale = Vector2(0.8, 0.8)
-	hud_panel.rect_position = Vector2((size.x - own.x * 0.8) / 2.0, size.y * 0.8 - own.y * 0.8)   # sits above the hotbar
-
-
-func _build_ui():
-	hud_panel = main._panel(0.6)
-	hud_panel.visible = false
-	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var col = main._column(hud_panel)
-	hint_label = Label.new()
-	hint_label.align = Label.ALIGN_CENTER
-	hint_label.add_color_override("font_color", Color(1, 1, 1, 0.9))
-	col.add_child(hint_label)
-	main.themed.append(hud_panel)
 
 
 # --- helpers ---

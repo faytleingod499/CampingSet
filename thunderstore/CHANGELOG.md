@@ -1,3 +1,8 @@
+## 1.1.4
+- No more pop-up messages or hint boxes. The game's own prompts stay, and each thing on the table now has its name above it with an arrow pointing down at it.
+- The toast bar and the list of what is in your pocket stay, now just above the hotbar.
+- Sleeping: the sleeping bags are closer together, and sleepers lie on their sides facing each other, resting on the bag at any body size.
+
 ## 1.1.3
 - The hint boxes and the message bar are smaller now and sit higher, so they no longer cover the hotbar.
 

@@ -53,6 +53,9 @@ func run():
 	match scene:
 		"stick":
 			main.camp.hold = {"kind": "stick", "mallow": true, "toast": toast, "bites": 0}
+			if OS.get_environment("CARRY") != "":
+				main.camp.graham = true
+				main.camp.choc = true
 			rig.campfire(r["world"], Vector3(0.3, 0, -1.7))
 		"smore":
 			main.camp.hold = {"kind": "smore", "mallow": true, "toast": toast, "bites": int(OS.get_environment("BITES")) if OS.get_environment("BITES") != "" else 0}

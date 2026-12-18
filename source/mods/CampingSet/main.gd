@@ -12,7 +12,7 @@ extends Node
 #   shapes.gd the shapes everything is built from
 #   icons.gd  the two prop icons
 
-const VERSION = "1.1.3"
+const VERSION = "1.1.4"
 const ID = "CampingSet"
 const SYNC_KEY = "campingset"
 const SKELETON_PATH = "body/player_body/Armature/Skeleton"
@@ -30,8 +30,6 @@ var tent                     # tent.gd
 var camp                     # camp.gd
 var logs                     # log.gd
 var layer
-var toast
-var toast_until = 0.0
 var themed = []              # boxes that get the game's font
 var theme_applied = false
 var registered = false
@@ -127,7 +125,6 @@ func _watch_instance(dict, _sender = -1):
 			print("[CampingSet] ", type, " was placed")
 			return
 	print("[CampingSet] the game did NOT create ", type, ". Lure knows it: ", Lure != null and Lure.modded_actors.has(type), ", world: ", get_node_or_null("/root/world") != null)
-	_show_toast("The prop did not appear. Please send the log.")
 
 
 func _exit_tree():
@@ -142,13 +139,6 @@ func _process(delta):
 		if read_mine(SYNC_KEY + "_v") != VERSION:
 			write(SYNC_KEY + "_v", VERSION)
 	_refresh_theme()
-	toast.visible = clock < toast_until
-	if toast.visible:
-		toast.rect_size = Vector2()
-		var size = toast.get_viewport_rect().size
-		var own = toast.get_combined_minimum_size()
-		toast.rect_scale = Vector2(0.8, 0.8)
-		toast.rect_position = Vector2((size.x - own.x * 0.8) / 2.0, size.y * 0.74 - own.y * 0.8)   # above the hint box and the hotbar
 
 
 # the game's own font, the same as the other mods
@@ -161,7 +151,6 @@ func _refresh_theme():
 	var main = hud.get_node_or_null("main")
 	if main != null and main.theme != null:
 		theme_applied = true
-		toast.theme = main.theme
 		for control in themed:
 			if is_instance_valid(control):
 				control.theme = main.theme
@@ -238,22 +227,19 @@ func _build_ui():
 	layer = CanvasLayer.new()
 	layer.layer = 3
 	add_child(layer)
-	toast = _panel(0.65)
-	toast.visible = false
-	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var toast_label = Label.new()
-	toast_label.name = "Text"
-	toast_label.add_color_override("font_color", Color(1, 1, 1))
-	toast_label.align = Label.ALIGN_CENTER
-	_margin(toast).add_child(toast_label)
 
 
 # --- helpers shared with the tent and the table ---
 
-func _show_toast(text):
-	toast.get_node("MarginContainer/Text").text = text
-	toast_until = clock + 3.5
-	toast.visible = true
+# the top edge of the game's hotbar on screen: my boxes sit just above it
+func hud_top():
+	var hud = _get_hud()
+	var size = get_viewport().get_visible_rect().size
+	if hud != null and hud.get("hotbar") != null and is_instance_valid(hud.get("hotbar")):
+		var y = hud.get("hotbar").get_global_rect().position.y
+		if y > size.y * 0.5:
+			return y
+	return size.y * 0.9
 
 
 func _panel(alpha):
