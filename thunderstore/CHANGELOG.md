@@ -1,3 +1,6 @@
+## 1.1.5
+- Sleepers rest on the bag by their body, not their head. The head may sink a little into the bag, which makes the lying pose look more natural.
+
 ## 1.1.4
 - No more pop-up messages or hint boxes. The game's own prompts stay, and each thing on the table now has its name above it with an arrow pointing down at it.
 - The toast bar and the list of what is in your pocket stay, now just above the hotbar.
