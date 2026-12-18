@@ -12,7 +12,7 @@ extends Node
 #   shapes.gd the shapes everything is built from
 #   icons.gd  the two prop icons
 
-const VERSION = "1.1.0"
+const VERSION = "1.1.1"
 const ID = "CampingSet"
 const SYNC_KEY = "campingset"
 const SKELETON_PATH = "body/player_body/Armature/Skeleton"
@@ -72,9 +72,19 @@ func _register():
 	Lure.add_content(ID, "tent", "mod://tent.tres", free)
 	Lure.add_content(ID, "smores_table", "mod://smores_table.tres", free)
 	Lure.add_content(ID, "log", "mod://log.tres", free)
-	Lure.add_actor(ID, "tent", "mod://tent_prop.tscn", false, 1)
-	Lure.add_actor(ID, "smores_table", "mod://table_prop.tscn", false, 1)
-	Lure.add_actor(ID, "log", "mod://log_prop.tscn", false, 1)
+	for name in ["tent", "smores_table", "log"]:
+		var key = ID + "." + name
+		var file = {"tent": "tent_prop", "smores_table": "table_prop", "log": "log_prop"}[name]
+		Lure.add_actor(ID, name, "mod://" + file + ".tscn", false, 1)
+		if not Lure.modded_actors.has(key):
+			# the scene file would not load: make the same scene from code instead
+			print("[CampingSet] Lure did not take the scene file for ", key, ", using a scene made in code")
+			Lure.modded_actors[key] = [_actor_scene(name), false, 1]
+		var entry = Lure.modded_actors.get(key)
+		print("[CampingSet] actor ", key, " registered: ", entry != null and entry[0] != null)
+	var net = get_node_or_null("/root/Network")
+	if net != null and net.has_signal("_instance_actor"):
+		net.connect("_instance_actor", self, "_watch_instance")
 	# the icons (64 x 64, drawn like the game's own)
 	for pair in [["tent", Icons.TENT], ["smores_table", Icons.TABLE], ["log", Icons.LOG]]:
 		var entry = Globals.item_data.get(ID + "." + pair[0])
@@ -82,6 +92,34 @@ func _register():
 			entry["file"].icon = Icons.texture(pair[1])
 	registered = true
 	print("[CampingSet] tent, s'mores table and log added to the props menu")
+
+
+# the same empty prop the .tscn files describe, made in code
+func _actor_scene(name):
+	var node = KinematicBody.new()
+	node.name = name
+	node.set_script(load("res://Scenes/Entities/Props/prop.gd"))
+	node.set("delete_on_owner_disconnect", true)
+	var scene = PackedScene.new()
+	scene.pack(node)
+	node.free()
+	return scene
+
+
+# when one of my props is placed, check a second later that the game really made it, and say so in the log if not
+func _watch_instance(dict, _sender = -1):
+	if not (dict is Dictionary) or not str(dict.get("actor_type", "")).begins_with(ID + "."):
+		return
+	var type = dict["actor_type"]
+	var id = dict["actor_id"]
+	print("[CampingSet] asked to place ", type, " id ", id)
+	yield(get_tree().create_timer(1.0), "timeout")
+	for actor in get_tree().get_nodes_in_group("actor"):
+		if actor.get("actor_id") == id:
+			print("[CampingSet] ", type, " was placed")
+			return
+	print("[CampingSet] the game did NOT create ", type, ". Lure knows it: ", Lure != null and Lure.modded_actors.has(type), ", world: ", get_node_or_null("/root/world") != null)
+	_show_toast("The prop did not appear. Please send the log.")
 
 
 func _exit_tree():

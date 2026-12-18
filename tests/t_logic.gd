@@ -214,5 +214,10 @@ func run():
 	main.fake.erase(9)
 	main.fake.erase(8)
 
+	# the scene made in code (the fallback for Lure) is a real prop
+	var made = main._actor_scene("tent").instance()
+	check(made is KinematicBody and made.get("delete_on_owner_disconnect") == true and made.has_method("_deinstantiate"), "scene made in code is a prop actor")
+	made.free()
+
 	print("logic: %d passed, %d failed" % [passes, fails])
 	quit(1 if fails > 0 else 0)

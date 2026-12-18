@@ -1,3 +1,7 @@
+## 1.1.1
+- Tried to fix props not appearing when placed. If Lure does not take a prop's scene file, the mod now builds the same prop from code.
+- The log now says when a prop is placed, and if the game did not create it, it shows a message and writes the reason.
+
 ## 1.1.0
 - The tent and the s'mores table are now props in the normal props menu. The T key, the button and the camp menu are gone, and there are no settings.
 - New: a log to sit on. It seats two.
