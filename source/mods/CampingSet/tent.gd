@@ -34,6 +34,7 @@ const BAG_FLAT = 0.42        # ...and flattened to this fraction of that in heig
 const BAG_Y = 0.11
 const BAG_TOP = 0.236        # the top of a bag above the ground (BAG_Y + BAG_R * BAG_FLAT)
 const SINK = 0.07            # how far the body settles into the bag (times my size)
+const ARM_LINE = 0.2         # further than this to the side of the body (times my size) counts as arm, left out too
 const HEAD_LINE = 0.3        # above this (times my size, from my hips) counts as head, left out when fitting to the bag
 const THICK_HEAD = 0.0        # the head may sink into the bag or ground, so the body can lie naturally (times my size)
 const THICK_BODY = 0.14
@@ -375,6 +376,7 @@ func _lowest(rider, sk, pelvis, slot, size, turn_basis, here):
 	for c in chain:
 		rest_origin = rest_origin * sk.get_bone_rest(c)
 	var hips = sk.global_transform.xform(rest_origin.origin)
+	var side_axis = rider.global_transform.basis.x.normalized()
 	for mi in meshes:
 		var m = mi.mesh
 		for sidx in range(m.get_surface_count()):
@@ -382,7 +384,9 @@ func _lowest(rider, sk, pelvis, slot, size, turn_basis, here):
 			var step = max(1, verts.size() / 3000)
 			for i in range(0, verts.size(), step):
 				var rel = mi.global_transform.xform(verts[i]) - hips
-				if rel.y < HEAD_LINE * size:   # the head is left out: it may sink into the bag
+				# the head is left out (it may sink into the bag), and so are the arms: the mesh is stored with them
+				# straight out to the sides, but in the game they hang by the body
+				if rel.y < HEAD_LINE * size and abs(rel.dot(side_axis)) < ARM_LINE * size:
 					heights.append(turn_basis.xform(rel).y)
 	if heights.size() > 20:
 		heights.sort()

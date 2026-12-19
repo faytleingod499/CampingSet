@@ -1,3 +1,6 @@
+## 1.2.4
+- Fixed sleepers floating above the sleeping bag: the body height ignored the arms' real position and was lifted to clear arms stretched out to the side. It now rests on the bag by the torso and legs.
+
 ## 1.2.3
 - The log has a flat notch cut into the top for each of the two seats.
 - Sitters now sit on the seat instead of inside the log, at any body size.
