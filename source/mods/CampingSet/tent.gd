@@ -27,12 +27,13 @@ const HALF_L = 1.85          # and this long, each way from the middle
 const HEIGHT = 2.15          # the ridge
 const PLACE_AHEAD = 2.7      # the middle of a new tent, in front of me (the door is then a step away)
 const BAG_X = [-0.36, 0.36]  # where the two sleepers lie, close together
-const BAG_MID = 0.78         # each sleeping bag covers its whole half of the floor: centered this far out, as wide as the half
+const BAG_MID = 0.72         # each sleeping bag covers its whole half of the floor: centered this far out, as wide as the half
 const BAG_Z = 0.05
 const BAG_R = 0.3            # a bag is a squashed tube: this wide each side...
 const BAG_FLAT = 0.42        # ...and flattened to this fraction of that in height
 const BAG_Y = 0.11
 const BAG_TOP = 0.236        # the top of a bag above the ground (BAG_Y + BAG_R * BAG_FLAT)
+const SINK = 0.07            # how far the body settles into the bag (times my size)
 const HEAD_LINE = 0.3        # above this (times my size, from my hips) counts as head, left out when fitting to the bag
 const THICK_HEAD = 0.0        # the head may sink into the bag or ground, so the body can lie naturally (times my size)
 const THICK_BODY = 0.14
@@ -258,8 +259,8 @@ func _build_tent(actor, s):
 	# two sleeping bags with a pillow each, head at the back
 	for slot in range(2):
 		var x = BAG_X[slot]
-		var bag = Shapes.cyl(root, BAG_R, BAG_R, 2.0 * HALF_L - 0.04, Vector3(BAG_MID * (slot * 2 - 1), BAG_Y, 0.0), materials["bag" + str(slot)], Vector3(PI / 2.0, 0, 0), 12)
-		bag.scale = Vector3((BAG_MID - 0.02) / BAG_R, 1.0, BAG_FLAT)   # a wide flat mat over the whole half
+		var bag = Shapes.cyl(root, BAG_R, BAG_R, 2.0 * HALF_L - 0.5, Vector3(BAG_MID * (slot * 2 - 1), BAG_Y, 0.0), materials["bag" + str(slot)], Vector3(PI / 2.0, 0, 0), 12)
+		bag.scale = Vector3((BAG_MID - 0.04) / BAG_R, 1.0, BAG_FLAT)   # a wide flat mat over the whole half
 		bag.name = "Bag" + str(slot)
 		Shapes.box(root, Vector3(0.46, 0.05, 0.5), Vector3(x, BAG_TOP - 0.02, BAG_Z - 0.62), materials["fold"], Vector3(0.0, 0.0, 0.0))
 		var pillow = Shapes.ball(root, 0.17, Vector3(x, BAG_TOP + 0.02, BAG_Z + 0.78), materials["pillow"], Vector3(1.0, 0.6, 0.9), 10)
@@ -385,7 +386,7 @@ func _lowest(rider, sk, pelvis, slot, size, turn_basis, here):
 					heights.append(turn_basis.xform(rel).y)
 	if heights.size() > 20:
 		heights.sort()
-		low = heights[int(heights.size() * 0.01)]
+		low = heights[int(heights.size() * 0.002)] - SINK * size
 	lows[key] = [size, low]
 	return low
 

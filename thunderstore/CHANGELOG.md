@@ -1,3 +1,6 @@
+## 1.1.8
+- The sleeping bags are a bit smaller so they stay inside the tent, and sleepers sit lower on them.
+
 ## 1.1.7
 - Each sleeping bag now covers its whole half of the tent floor.
 
