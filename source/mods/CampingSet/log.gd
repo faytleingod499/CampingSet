@@ -12,9 +12,13 @@ const ACTOR_TYPE = "CampingSet.log"
 const SIT_KEY = "campingset_sit"
 const HALF_LEN = 1.3          # the log is 2.6 long, along its X axis
 const RADIUS = 0.3
-const SEAT_TOP = 0.56         # the top of the log above the ground
+const LOG_TOP = 0.56          # the top of the log above the ground
+const NOTCH_DEPTH = 0.08      # each seat is a flat notch cut this deep into the top of the log
+const NOTCH_HALF = 0.22       # half the width of a notch, along the log
+const SEAT_TOP = LOG_TOP - NOTCH_DEPTH   # the flat seat in the notch
 const SEAT_X = [-0.6, 0.6]
-const SIT_UP = 0.6          # my origin above the top of the log (times my size); the game's sit pose drops the body, so this is about right but unchecked in game
+const SIT_UP = 1.0            # my origin above the seat (times my size): the game puts the feet 1.0 x size below the
+                              # player's origin, and its sit pose rests the hips at the feet
 const REACH_SIDE = 1.0        # how far from the log's side the "E  Sit" prompt shows
 const REACH_END = 0.5
 
@@ -126,20 +130,75 @@ func _make_materials():
 
 func _build_log(root):
 	var y = RADIUS - 0.02
-	# the trunk, lying along X
-	Shapes.cyl(root, RADIUS * 0.95, RADIUS, HALF_LEN * 2.0, Vector3(0, y, 0), materials["bark"], Vector3(0, 0, PI / 2.0), 14)
+	var cut = LOG_TOP - NOTCH_DEPTH - y      # the seat's height above the log's middle
+	# the trunk, lying along X: whole pieces between and outside the seats, and a notched piece at each seat
+	var edges = [-HALF_LEN]
+	for sx in SEAT_X:
+		edges.append(sx - NOTCH_HALF)
+		edges.append(sx + NOTCH_HALF)
+	edges.append(HALF_LEN)
+	for k in range(0, edges.size(), 2):
+		var x0 = edges[k]
+		var x1 = edges[k + 1]
+		Shapes.cyl(root, RADIUS, RADIUS, x1 - x0, Vector3((x0 + x1) / 2.0, y, 0), materials["bark"], Vector3(0, 0, PI / 2.0), 14)
+	for sx in SEAT_X:
+		_notched(root, sx - NOTCH_HALF, sx + NOTCH_HALF, y, cut)
 	# the cut ends, with a ring in them
 	for end in [-1.0, 1.0]:
 		Shapes.cyl(root, RADIUS * 0.93, RADIUS * 0.93, 0.02, Vector3(end * (HALF_LEN + 0.005), y, 0), materials["wood"], Vector3(0, 0, PI / 2.0), 14)
 		Shapes.cyl(root, RADIUS * 0.55, RADIUS * 0.55, 0.024, Vector3(end * (HALF_LEN + 0.008), y, 0), materials["ring"], Vector3(0, 0, PI / 2.0), 12)
 		Shapes.cyl(root, RADIUS * 0.58, RADIUS * 0.58, 0.026, Vector3(end * (HALF_LEN + 0.011), y, 0), materials["wood"], Vector3(0, 0, PI / 2.0), 12)
 		Shapes.cyl(root, RADIUS * 0.2, RADIUS * 0.2, 0.028, Vector3(end * (HALF_LEN + 0.014), y, 0), materials["ring"], Vector3(0, 0, PI / 2.0), 8)
-	# bark ridges along it, a stub of a branch and a bit of moss
+	# bark ridges along it (broken where they'd cross a notch), a stub of a branch and a bit of moss
 	for i in range(5):
 		var a = TAU * i / 5.0 + 0.3
-		Shapes.beam(root, Vector3(-HALF_LEN + 0.1, y + sin(a) * RADIUS * 0.97, cos(a) * RADIUS * 0.97), Vector3(HALF_LEN - 0.1, y + sin(a) * RADIUS * 0.97, cos(a) * RADIUS * 0.97), 0.03, materials["bark_dark"], 5)
+		var h = sin(a) * RADIUS * 1.0
+		var z = cos(a) * RADIUS * 1.0
+		var runs = [[-HALF_LEN + 0.1, HALF_LEN - 0.1]]
+		if h > cut - 0.02:
+			runs = [[-HALF_LEN + 0.1, edges[1]], [edges[2], edges[3]], [edges[4], HALF_LEN - 0.1]]
+		for r in runs:
+			Shapes.beam(root, Vector3(r[0], y + h, z), Vector3(r[1], y + h, z), 0.03, materials["bark_dark"], 5)
 	Shapes.cyl(root, 0.05, 0.08, 0.2, Vector3(-0.2, y + RADIUS * 0.8, RADIUS * 0.7), materials["bark_dark"], Vector3(0.9, 0, 0), 7)
-	Shapes.ball(root, 0.16, Vector3(0.95, SEAT_TOP - 0.01, -0.1), materials["moss"], Vector3(1.4, 0.25, 0.9), 8)
+	Shapes.ball(root, 0.16, Vector3(0.95, LOG_TOP - 0.01, -0.1), materials["moss"], Vector3(1.4, 0.25, 0.9), 8)
+
+
+# A piece of the log from x0 to x1 with its top sliced off flat at height cut (above the middle at height y):
+# bark round the sides and bottom, bare wood on the flat seat and on the two walls of the notch.
+func _notched(root, x0, x1, y, cut):
+	var sides = 28
+	var start = asin(clamp(cut / RADIUS, -1.0, 1.0))     # where the cut meets the round side
+	var arc = []
+	for i in range(sides + 1):
+		var a = PI - start + (TAU - (PI - 2.0 * start)) * i / float(sides)   # round the bottom, from one cut edge to the other
+		arc.append(Vector2(cos(a) * RADIUS, sin(a) * RADIUS))
+	var bark = []
+	for i in range(sides):
+		var p = arc[i]
+		var q = arc[i + 1]
+		_both(bark, Vector3(x0, y + p.y, p.x), Vector3(x1, y + p.y, p.x), Vector3(x1, y + q.y, q.x), Vector3(x0, y + q.y, q.x))
+	Shapes.tris(bark, materials["bark"], root)
+	var wood = []
+	var l = arc[0]
+	var r = arc[sides]
+	_both(wood, Vector3(x0, y + cut, l.x), Vector3(x1, y + cut, l.x), Vector3(x1, y + cut, r.x), Vector3(x0, y + cut, r.x))
+	# the walls: the part of the round end above the seat
+	for x in [x0 + 0.002, x1 - 0.002]:
+		var wall = []
+		for i in range(12):
+			var a0 = start + (PI - 2.0 * start) * i / 12.0
+			var a1 = start + (PI - 2.0 * start) * (i + 1) / 12.0
+			var c = Vector3(x, y + cut, 0)
+			var p0 = Vector3(x, y + sin(a0) * RADIUS * 1.01, cos(a0) * RADIUS * 1.01)
+			var p1 = Vector3(x, y + sin(a1) * RADIUS * 1.01, cos(a1) * RADIUS * 1.01)
+			wood.append_array([c, p0, p1, c, p1, p0])
+		wood.append_array(wall)
+	Shapes.tris(wood, materials["wood"], root)
+
+
+# both faces of a quad, so it shows from either side
+func _both(out, a, b, c, d):
+	out.append_array([a, b, c, a, c, d, a, c, b, a, d, c])
 
 
 # --- sitting down and getting up ---
