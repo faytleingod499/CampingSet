@@ -41,6 +41,8 @@ const LABEL_SCALE = 0.6
 const LABEL_RANGE = 9.0      # the names show when a table is this near
 const EAT_TIME = 0.85        # how long one bite takes: the hand comes up to the mouth and back
 const LAST_BITE_HOLD = 1.0   # the last bite stays in my hand this long before it's gone, so everyone sees it
+const CRUNCH_AT = 0.28        # when in a bite the two crunches sound (seconds), and how far apart
+const CRUNCH_GAP = 0.22
 const SKELETON_PATH = "body/player_body/Armature/Skeleton"
 const REACH = 0.95           # how near a station I need to stand (times my size, flat distance)
 
@@ -73,7 +75,7 @@ var heat = 0.0               # how hot the end of my stick is now, 0..1
 
 var eating = {}              # steam id -> the clock time a bite started
 var finish_at = 0.0          # when the last bite is done and the s'more is gone
-var crunch_sound = null
+var crunch_sounds = []
 var shown = {}               # steam id -> {"node", "kind", "mallow", "bites", "mat", "flames", "sprite", "scene"}
 var materials = {}
 var prompt_station = ""
@@ -692,44 +694,70 @@ func _eat_pose(id, player, rec):
 	sk.set_bone_global_pose_override(b[1], pose, 1.0, true)
 
 
-# a soft crunch: a few quick bursts of low-passed noise
-func _make_crunch():
+# a crunchy bite: about a sixth of a second of dense little crackles, ringing around 1.2 kHz with some bright fizz on top,
+# then dying away. Made in the style of a recorded bite (checked against the spectrum of one).
+func _make_crunch(seed_value = 7):
 	var rate = 22050
-	var n = int(rate * 0.24)
-	var data = PoolByteArray()
+	var n = int(rate * 0.22)
 	var rng = RandomNumberGenerator.new()
-	rng.seed = 7
-	var y = 0.0
-	var starts = [0.0, 0.07, 0.13]
-	var gains = [0.9, 0.6, 0.4]
+	rng.seed = seed_value
+	var ring = [0.0, 0.0]     # the 1.2 kHz ring
+	var fizz = 0.0            # the bright part: the click minus its smoothed self
+	var smooth = 0.0
+	var rr = 0.965
+	var coef = 2.0 * rr * cos(TAU * 1250.0 / rate)
+	var samples = []
+	var peak = 0.0001
 	for i in range(n):
 		var time = float(i) / rate
-		var env = 0.0
-		for k in range(3):
-			if time >= starts[k]:
-				env += gains[k] * exp(-(time - starts[k]) * 38.0)
-		y += (rng.randf_range(-1.0, 1.0) - y) * 0.22
-		var v = int(clamp(y * env * 0.55, -1.0, 1.0) * 32000.0)
-		if v < 0:
-			v += 65536
-		data.append(v & 255)
-		data.append(v >> 8)
-	var s = AudioStreamSample.new()
-	s.format = AudioStreamSample.FORMAT_16_BITS
-	s.mix_rate = rate
-	s.stereo = false
-	s.data = data
-	return s
+		var env = 1.0 if time < 0.09 else exp(-(time - 0.09) * 28.0)
+		var attack = min(1.0, time / 0.004)
+		# crackles: more of them early in the bite, each with a random strength and sign
+		var rate_now = 2200.0 * env
+		var click = 0.0
+		if rng.randf() < rate_now / rate:
+			var a = rng.randf()
+			click = a * a * (1.0 if rng.randf() < 0.5 else -1.0)
+		var r = coef * ring[0] - rr * rr * ring[1] + click
+		ring[1] = ring[0]
+		ring[0] = r
+		smooth += (click - smooth) * 0.3
+		var bright = click - smooth
+		var v = (r * 0.15 + bright * 0.85 + smooth * 0.5) * attack
+		samples.append(v)
+		peak = max(peak, abs(v))
+	var data = PoolByteArray()
+	for v in samples:
+		var s = int(clamp(v / peak * 0.45, -1.0, 1.0) * 32000.0)
+		if s < 0:
+			s += 65536
+		data.append(s & 255)
+		data.append(s >> 8)
+	var snd = AudioStreamSample.new()
+	snd.format = AudioStreamSample.FORMAT_16_BITS
+	snd.mix_rate = rate
+	snd.stereo = false
+	snd.data = data
+	return snd
 
 
+# two crunches for each bite, one after the other (with a different sound each)
 func _crunch_at(player):
-	if crunch_sound == null:
-		crunch_sound = _make_crunch()
+	if crunch_sounds.empty():
+		crunch_sounds = [_make_crunch(7), _make_crunch(19)]
+	for k in range(2):
+		_one_crunch(player, k, CRUNCH_AT + k * CRUNCH_GAP)
+
+
+func _one_crunch(player, k, delay):
+	yield(get_tree().create_timer(delay), "timeout")
+	if player == null or not is_instance_valid(player):
+		return
 	var p = AudioStreamPlayer3D.new()
-	p.stream = crunch_sound
-	p.unit_db = -6.0
+	p.stream = crunch_sounds[k]
+	p.unit_db = -5.0
 	p.unit_size = 5.0
-	p.pitch_scale = rand_range(0.9, 1.1)
+	p.pitch_scale = rand_range(0.94, 1.06)
 	player.add_child(p)
 	p.translation = Vector3(0, 1.0, 0)
 	p.connect("finished", p, "queue_free")

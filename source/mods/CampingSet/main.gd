@@ -12,7 +12,7 @@ extends Node
 #   shapes.gd the shapes everything is built from
 #   icons.gd  the two prop icons
 
-const VERSION = "1.2.0"
+const VERSION = "1.2.1"
 const ID = "CampingSet"
 const SYNC_KEY = "campingset"
 const SKELETON_PATH = "body/player_body/Armature/Skeleton"
