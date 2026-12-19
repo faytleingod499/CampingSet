@@ -1,3 +1,7 @@
+## 1.1.6
+- Sleeping: fixed the bounce. The body no longer moves up and down against the floor, and it is fitted to the bag from the model's own shape, so it lies on the bag instead of floating. The head is left out of that, so it can sink in.
+- The names over the table have no box now: small white letters with a black outline and a black-outlined arrow.
+
 ## 1.1.5
 - Sleepers rest on the bag by their body, not their head. The head may sink a little into the bag, which makes the lying pose look more natural.
 

@@ -37,7 +37,7 @@ const STATIONS = [
 	{"id": "choc", "x": 1.0, "name": "CHOCOLATE", "tip": 0.15, "stem": 30}]
 const HUD_SCALE = 0.8        # the box with the toast slider and the pocket list
 const HUD_GAP = 10.0         # pixels between that box and the top of the hotbar
-const LABEL_SCALE = 1.0
+const LABEL_SCALE = 0.6
 const LABEL_RANGE = 9.0      # the names show when a table is this near
 const REACH = 0.95           # how near a station I need to stand (times my size, flat distance)
 
@@ -73,6 +73,7 @@ var materials = {}
 var prompt_station = ""
 var prompt_owner = 0
 var name_labels = []
+var outlined = []           # the name labels that still need the game's font with a black outline
 var hud_panel
 var carry_label
 var meter
@@ -696,6 +697,7 @@ func _place_hud(panel):
 # --- the names over the table, each with an arrow pointing down at its things ---
 
 func _update_labels(me):
+	_outline_fonts()
 	var near = null
 	if me != null and main._hud_free() and (main.tent == null or main.tent.slept_owner == 0):
 		var best = LABEL_RANGE
@@ -716,11 +718,31 @@ func _update_labels(me):
 		main._place_at(label, at)
 
 
+func _outline_fonts():
+	if outlined.empty() or main.theme_applied != true:
+		return
+	var hud = main._get_hud()
+	var root = hud.get_node_or_null("main") if hud != null else null
+	var font = root.theme.get_default_font() if root != null and root.theme != null else null
+	if font == null:
+		font = outlined[0].get_font("font")
+	if font is DynamicFont:
+		font = font.duplicate()
+		font.outline_size = 3
+		font.outline_color = Color(0, 0, 0)
+	for l in outlined:
+		l.add_font_override("font", font)
+	outlined = []
+
+
 class Arrow extends Control:
-	var shade = Color(0.75, 1.0, 1.0, 0.95)
+	var shade = Color(1, 1, 1)
 	func _draw():
 		var w = rect_size.x
 		var h = rect_size.y
+		var edge = Color(0, 0, 0)
+		draw_line(Vector2(w / 2.0, 0), Vector2(w / 2.0, h - 7), edge, 5.0)
+		draw_colored_polygon(PoolVector2Array([Vector2(w / 2.0 - 9, h - 10), Vector2(w / 2.0 + 9, h - 10), Vector2(w / 2.0, h + 1)]), edge)
 		draw_line(Vector2(w / 2.0, 0), Vector2(w / 2.0, h - 7), shade, 2.0)
 		draw_colored_polygon(PoolVector2Array([Vector2(w / 2.0 - 6, h - 9), Vector2(w / 2.0 + 6, h - 9), Vector2(w / 2.0, h)]), shade)
 
@@ -731,15 +753,14 @@ func _build_labels():
 		box.add_constant_override("separation", 0)
 		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		box.visible = false
-		var panel = main._panel(0.55)
-		panel.get_parent().remove_child(panel)
-		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var l = Label.new()
 		l.text = STATIONS[i]["name"]
 		l.align = Label.ALIGN_CENTER
-		l.add_color_override("font_color", Color(1, 1, 1, 0.95))
-		main._margin(panel).add_child(l)
-		box.add_child(panel)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.add_color_override("font_color", Color(1, 1, 1))
+		l.add_color_override("font_outline_modulate", Color(0, 0, 0))
+		box.add_child(l)
+		outlined.append(l)
 		var arrow = Arrow.new()
 		arrow.rect_min_size = Vector2(20, STATIONS[i]["stem"])
 		arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE

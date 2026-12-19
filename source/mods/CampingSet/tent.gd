@@ -32,6 +32,7 @@ const BAG_R = 0.3            # a bag is a squashed tube: this wide each side...
 const BAG_FLAT = 0.42        # ...and flattened to this fraction of that in height
 const BAG_Y = 0.11
 const BAG_TOP = 0.236        # the top of a bag above the ground (BAG_Y + BAG_R * BAG_FLAT)
+const HEAD_LINE = 0.3        # above this (times my size, from my hips) counts as head, left out when fitting to the bag
 const THICK_HEAD = 0.0        # the head may sink into the bag or ground, so the body can lie naturally (times my size)
 const THICK_BODY = 0.14
 const THICK_LIMB = 0.06
@@ -47,6 +48,7 @@ var next_check = 0.0
 var tents = {}               # actor id -> {"owner", "pos", "yaw", "zone", "node" (the tent prop itself), "light"}
 var beds = {}                # "<owner>:<bag>" -> steam id lying there
 
+var lows = {}
 var slept_owner = 0          # the actor id of the tent I'm in (0 = none)
 var slept_bag = -1
 var bed_text = ""
@@ -335,21 +337,63 @@ func _lie(rider, s, slot, mine):
 	var face = tent.x.normalized() * (1.0 if slot == 0 else -1.0)
 	var target_basis = Basis(head.cross(-face), head, -face)
 	var turn_basis = target_basis * rider.global_transform.basis.orthonormalized().inverse()
-	# the lowest part of the lying body (each bone with some thickness), so it rests on the bag at any size
-	var low = 0.0
-	for i in range(sk.get_bone_count()):
-		var p = turn_basis.xform(sk.global_transform.xform(sk.get_bone_global_pose_no_override(i).origin) - here)
-		var thick = THICK_HEAD if i == sk.find_bone("head") else (THICK_BODY if i <= 1 else THICK_LIMB)
-		low = min(low, p.y - thick * size)
+	var low = _lowest(rider, sk, pelvis, slot, size, turn_basis, here)
 	var target = _bag_point(s, slot) + Vector3.UP * (-low + bob)
 	if mine:
-		rider.global_transform.origin += target - here
-		here = target
-	var turn = Transform(Basis(), here) * Transform(turn_basis, Vector3()) * Transform(Basis(), -here)
+		# only sideways: up and down is left to the game's own floor, or it fights me and the body bounces
+		var step = target - here
+		rider.global_transform.origin += Vector3(step.x, 0, step.z)
+		var W0 = sk.global_transform
+		here = sk.global_transform.xform(rest.origin)
+	var turn = Transform(Basis(), target - here) * Transform(Basis(), here) * Transform(turn_basis, Vector3()) * Transform(Basis(), -here)
 	var W = sk.global_transform
 	var rebase = W.affine_inverse() * turn * W
 	sk.set_bone_global_pose_override(pelvis, rebase * rest, 1.0, true)
 	return sk
+
+
+# How far below my hips the lying body reaches, from the model's own mesh (not the bones, which sit inside it), so it
+# rests on the bag at any size and any model. Worked out once per rider and kept, so the animation doesn't bounce it.
+func _lowest(rider, sk, pelvis, slot, size, turn_basis, here):
+	var key = str(rider.get_instance_id()) + ":" + str(slot)
+	if lows.has(key) and abs(lows[key][0] - size) < 0.001:
+		return lows[key][1]
+	var low = -0.3 * size
+	var heights = []
+	var body = sk.get_parent()
+	var meshes = []
+	_meshes_under(body, meshes)
+	# the hips as they stand in the model's rest pose
+	var rest_origin = Transform()
+	var chain = []
+	var b = pelvis
+	while b >= 0:
+		chain.push_front(b)
+		b = sk.get_bone_parent(b)
+	for c in chain:
+		rest_origin = rest_origin * sk.get_bone_rest(c)
+	var hips = sk.global_transform.xform(rest_origin.origin)
+	for mi in meshes:
+		var m = mi.mesh
+		for sidx in range(m.get_surface_count()):
+			var verts = m.surface_get_arrays(sidx)[Mesh.ARRAY_VERTEX]
+			var step = max(1, verts.size() / 3000)
+			for i in range(0, verts.size(), step):
+				var rel = mi.global_transform.xform(verts[i]) - hips
+				if rel.y < HEAD_LINE * size:   # the head is left out: it may sink into the bag
+					heights.append(turn_basis.xform(rel).y)
+	if heights.size() > 20:
+		heights.sort()
+		low = heights[int(heights.size() * 0.01)]
+	lows[key] = [size, low]
+	return low
+
+
+func _meshes_under(node, out):
+	if node is MeshInstance and node.mesh != null and node.visible:
+		out.append(node)
+	for c in node.get_children():
+		_meshes_under(c, out)
 
 
 func _unlie(sk):
