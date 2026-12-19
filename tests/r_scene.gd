@@ -76,6 +76,8 @@ func run():
 		main.tent._read()
 		main.tent.sleep(501, 0)
 		yield(create_timer(0.3), "timeout")
+	if OS.get_environment("EAT") != "":
+		main.camp.eating[main.camp._my_id()] = main.camp.clock + 1.7 - main.camp.EAT_TIME * float(OS.get_environment("EAT"))
 	if scene == "sit":
 		main.logs._read()
 		main.logs.sit(701, 0, 1.0)

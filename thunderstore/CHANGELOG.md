@@ -1,3 +1,7 @@
+## 1.2.0
+- Eating a s'more now has an animation: your hand brings it up to your mouth for each bite, with a soft crunch. Everyone nearby sees and hears it.
+- The last bite stays in your hand for a moment before it is gone.
+
 ## 1.1.8
 - The sleeping bags are a bit smaller so they stay inside the tent, and sleepers sit lower on them.
 

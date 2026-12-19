@@ -39,6 +39,9 @@ const HUD_SCALE = 0.8        # the box with the toast slider and the pocket list
 const HUD_GAP = 10.0         # pixels between that box and the top of the hotbar
 const LABEL_SCALE = 0.6
 const LABEL_RANGE = 9.0      # the names show when a table is this near
+const EAT_TIME = 0.85        # how long one bite takes: the hand comes up to the mouth and back
+const LAST_BITE_HOLD = 1.0   # the last bite stays in my hand this long before it's gone, so everyone sees it
+const SKELETON_PATH = "body/player_body/Armature/Skeleton"
 const REACH = 0.95           # how near a station I need to stand (times my size, flat distance)
 
 const STICK_LEN = 1.05       # how far the end of the stick is from my hand
@@ -68,6 +71,9 @@ var last_sent = -100.0
 var last_toast_sent = -100.0
 var heat = 0.0               # how hot the end of my stick is now, 0..1
 
+var eating = {}              # steam id -> the clock time a bite started
+var finish_at = 0.0          # when the last bite is done and the s'more is gone
+var crunch_sound = null
 var shown = {}               # steam id -> {"node", "kind", "mallow", "bites", "mat", "flames", "sprite", "scene"}
 var materials = {}
 var prompt_station = ""
@@ -123,6 +129,10 @@ func _process(delta):
 	var me = _my_player()
 	_check_table_left(delta)
 	_toast_step(me, delta)
+	if finish_at > 0.0 and clock >= finish_at:
+		finish_at = 0.0
+		hold = {"kind": "", "mallow": false, "toast": 0.0, "bites": 0}
+		_publish(true)
 	_update_holds(me, delta)
 	_update_prompt(me)
 	_update_labels(me)
@@ -399,6 +409,7 @@ func _show(id, player, h, delta):
 			if n != null and is_instance_valid(n) and n is Spatial and n.visible:
 				n.visible = false
 				rec["hidden"].append(n)
+		rec["bites"] = h["bites"]
 		shown[id] = rec
 	# the game can bring its item back (swapping rods): keep it out of the way
 	for n in rec["hidden"]:
@@ -419,6 +430,11 @@ func _show(id, player, h, delta):
 				var s = 0.8 + 0.5 * abs(sin(clock * (9.0 + i * 2.3) + i * 1.7))
 				f.scale = Vector3(s, s * (1.0 + 0.5 * abs(sin(clock * (7.0 + i)))), s)
 				i += 1
+	if kind == "m" and h["bites"] > rec["bites"]:
+		eating[id] = clock
+		_crunch_at(player)
+	if kind == "m":
+		_eat_pose(id, player, rec)
 	if kind == "m":
 		var node = rec["node"]
 		var left = 1.0 - 0.3 * h["bites"]
@@ -431,6 +447,9 @@ func _unshow(id):
 	var rec = shown.get(id)
 	if rec == null:
 		return
+	if eating.has(id):
+		eating.erase(id)
+		_arm_clear(_player_of(id) if id != _my_id() else _my_player())
 	if rec["node"] != null and is_instance_valid(rec["node"]):
 		rec["node"].queue_free()
 	for n in rec["hidden"]:
@@ -446,6 +465,7 @@ func _make_hold(kind, mallow):
 	root.name = "CampingHold"
 	var rec = {"node": root, "kind": kind, "mallow": mallow, "mat": null, "flames": null, "body": null, "hidden": [], "hand": null}
 	root.transform = hold_transform(kind)
+	rec["base"] = root.transform
 	if kind == "s":
 		Shapes.beam(root, Vector3(0, 0, 0.25), Vector3(0, 0, -STICK_LEN + 0.02), 0.014, materials["stick"], 6)
 		# a little side twig
@@ -580,10 +600,11 @@ func do_station(id):
 func bite():
 	if hold["kind"] != "smore":
 		return false
+	if hold["bites"] >= 3 or (eating.has(_my_id()) and clock - eating[_my_id()] < EAT_TIME * 0.6):
+		return false
 	hold["bites"] += 1
-	_sfx("jump", 1.7)
 	if hold["bites"] >= 3:
-		hold = {"kind": "", "mallow": false, "toast": 0.0, "bites": 0}
+		finish_at = clock + LAST_BITE_HOLD
 	_publish(true)
 	return true
 
@@ -605,6 +626,114 @@ func _input(event):
 	if hold["kind"] == "smore" and main._hud_free(true):
 		bite()
 		get_tree().set_input_as_handled()
+
+
+# --- eating: the hand comes up to the mouth with a soft crunch ---
+
+func _arm_bone(player):
+	var sk = player.get_node_or_null(SKELETON_PATH)
+	if sk == null:
+		return null
+	var hb = player.get("hand_bone")
+	var left = hb != null and str(hb.get("bone_name")).ends_with(".l")
+	return [sk, sk.find_bone("arm.l" if left else "arm.r"), sk.find_bone("hand.l" if left else "hand.r"), sk.find_bone("head")]
+
+
+func _arm_clear(player):
+	if player == null or not is_instance_valid(player):
+		return
+	var b = _arm_bone(player)
+	if b != null and b[1] >= 0:
+		b[0].set_bone_global_pose_override(b[1], Transform(), 0.0, false)
+
+
+# swing the arm so the hand reaches the mouth, then back down
+func _eat_pose(id, player, rec):
+	if not eating.has(id):
+		return
+	var t = (clock - eating[id]) / EAT_TIME
+	if t >= 1.0:
+		eating.erase(id)
+		_arm_clear(player)
+		rec["node"].transform = rec["base"]
+		return
+	var b = _arm_bone(player)
+	if b == null or b[1] < 0 or b[2] < 0 or b[3] < 0:
+		return
+	var sk = b[0]
+	var size = main._player_size(player)
+	var amt = sin(clamp(t, 0.0, 1.0) * PI)
+	amt = clamp(amt * 1.6, 0.0, 1.0)   # up fast, held there, then down
+	var arm = sk.get_bone_global_pose_no_override(b[1])
+	var hand = sk.get_bone_global_pose_no_override(b[2]).origin
+	var head = sk.global_transform.xform(sk.get_bone_global_pose_no_override(b[3]).origin)
+	var fwd = -player.global_transform.basis.z.normalized()
+	var mouth = sk.global_transform.affine_inverse().xform(head + fwd * 0.5 * size + Vector3.UP * 0.0 * size)
+	# the arm can't reach the face of that big head, so the food itself goes the rest of the way to the mouth
+	var mouth_world = sk.global_transform.xform(mouth)
+	var rest_world = rec["node"].get_parent().global_transform.xform(rec["base"].origin)
+	rec["node"].global_transform.origin = rest_world.linear_interpolate(mouth_world, smoothstep(0.0, 1.0, amt))
+	var v1 = (hand - arm.origin).normalized()
+	var v2 = (mouth - arm.origin).normalized()
+	# first the arm swings up and forward, then in toward the middle (that way it goes round the front of the body,
+	# not through it): the pitch makes it as high as the mouth, the turn lines it up with the mouth
+	var r = Vector2(v1.y, v1.z).length()
+	if r < 0.001:
+		return
+	var phi = atan2(v1.z, v1.y)
+	var pitch = acos(clamp(v2.y / r, -1.0, 1.0)) - phi
+	var up = Basis(Vector3(1, 0, 0), pitch)
+	var v1b = up.xform(v1)
+	var turn = atan2(v2.x, v2.z) - atan2(v1b.x, v1b.z)
+	turn = fposmod(turn + PI, TAU) - PI
+	pitch = fposmod(pitch + PI, TAU) - PI
+	var rot = Transform(Basis(Vector3(0, 1, 0), turn * amt) * Basis(Vector3(1, 0, 0), pitch * amt), Vector3())
+	var pose = Transform(Basis(), arm.origin) * rot * Transform(Basis(), -arm.origin) * arm
+	sk.set_bone_global_pose_override(b[1], pose, 1.0, true)
+
+
+# a soft crunch: a few quick bursts of low-passed noise
+func _make_crunch():
+	var rate = 22050
+	var n = int(rate * 0.24)
+	var data = PoolByteArray()
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 7
+	var y = 0.0
+	var starts = [0.0, 0.07, 0.13]
+	var gains = [0.9, 0.6, 0.4]
+	for i in range(n):
+		var time = float(i) / rate
+		var env = 0.0
+		for k in range(3):
+			if time >= starts[k]:
+				env += gains[k] * exp(-(time - starts[k]) * 38.0)
+		y += (rng.randf_range(-1.0, 1.0) - y) * 0.22
+		var v = int(clamp(y * env * 0.55, -1.0, 1.0) * 32000.0)
+		if v < 0:
+			v += 65536
+		data.append(v & 255)
+		data.append(v >> 8)
+	var s = AudioStreamSample.new()
+	s.format = AudioStreamSample.FORMAT_16_BITS
+	s.mix_rate = rate
+	s.stereo = false
+	s.data = data
+	return s
+
+
+func _crunch_at(player):
+	if crunch_sound == null:
+		crunch_sound = _make_crunch()
+	var p = AudioStreamPlayer3D.new()
+	p.stream = crunch_sound
+	p.unit_db = -6.0
+	p.unit_size = 5.0
+	p.pitch_scale = rand_range(0.9, 1.1)
+	player.add_child(p)
+	p.translation = Vector3(0, 1.0, 0)
+	p.connect("finished", p, "queue_free")
+	p.play()
 
 
 func _sfx(id, pitch):

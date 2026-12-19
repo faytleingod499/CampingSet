@@ -80,8 +80,13 @@ func run():
 	# ---- bites ----
 	check(camp.bite() and camp.hold["bites"] == 1, "bite 1")
 	check(camp.bite() and camp.hold["bites"] == 2, "bite 2")
-	check(camp.bite() and camp.hold["kind"] == "", "bite 3 finishes it")
+	check(camp.bite() and camp.hold["bites"] == 3 and camp.hold["kind"] == "smore", "bite 3 stays in hand for a moment")
+	check(not camp.bite(), "no 4th bite")
+	yield(create_timer(1.4), "timeout")
+	check(camp.hold["kind"] == "", "then the s'more is gone")
 	check(not camp.bite(), "nothing left to bite")
+	var snd = camp._make_crunch()
+	check(snd.data.size() > 4000 and snd.data.size() < 20000, "a short crunch sound is made")
 
 	# ---- the 15 point minimum ----
 	camp.do_station("graham"); camp.do_station("choc"); camp.do_station("sticks"); camp.do_station("mallows")
