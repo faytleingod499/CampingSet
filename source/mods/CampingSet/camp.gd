@@ -694,41 +694,68 @@ func _eat_pose(id, player, rec):
 	sk.set_bone_global_pose_override(b[1], pose, 1.0, true)
 
 
-# a crunchy bite: about a sixth of a second of dense little crackles, ringing around 1.2 kHz with some bright fizz on top,
-# then dying away. Made in the style of a recorded bite (checked against the spectrum of one).
+# One crunch, made from scratch to match a crunchy-bite recording: about 30 tiny cracks over 0.15 s (each a 1-2 ms
+# snap of noise), every crack ringing three "shell" tones that die away quickly, the low one (1.25 kHz) longest.
+const CRUNCH_TONES = [[1250.0, 0.009, 1.0], [1500.0, 0.005, 0.25]]   # pitch, ring time, loudness
+const CRUNCH_SNAP = 0.24      # how loud the bright snap of each crack is, next to the ring
+
 func _make_crunch(seed_value = 7):
 	var rate = 22050
 	var n = int(rate * 0.22)
 	var rng = RandomNumberGenerator.new()
 	rng.seed = seed_value
-	var ring = [0.0, 0.0]     # the 1.2 kHz ring
-	var fizz = 0.0            # the bright part: the click minus its smoothed self
-	var smooth = 0.0
-	var rr = 0.965
-	var coef = 2.0 * rr * cos(TAU * 1250.0 / rate)
-	var samples = []
-	var peak = 0.0001
+	# when each crack happens and how hard
+	var cracks = []
+	var time = 0.0
+	var big = rng.randi_range(8, 18)
+	var group = 1.0
+	for k in range(30):
+		# the cracks come in little clusters, like the shell giving way in pieces
+		if rng.randf() < 0.18:
+			time += rng.randf_range(0.008, 0.016)
+			group = rng.randf_range(0.5, 1.0)
+		else:
+			time += rng.randf_range(0.0015, 0.005)
+		var amp = rng.randf_range(0.4, 1.0) * group
+		if k == big:
+			amp = 1.0
+		amp *= 1.0 if time < 0.11 else exp(-(time - 0.11) * 25.0)
+		cracks.append([int(time * rate), amp])
+	# the snap that starts each crack
+	var push = []
+	push.resize(n)
 	for i in range(n):
-		var time = float(i) / rate
-		var env = 1.0 if time < 0.09 else exp(-(time - 0.09) * 28.0)
-		var attack = min(1.0, time / 0.004)
-		# crackles: more of them early in the bite, each with a random strength and sign
-		var rate_now = 2200.0 * env
-		var click = 0.0
-		if rng.randf() < rate_now / rate:
-			var a = rng.randf()
-			click = a * a * (1.0 if rng.randf() < 0.5 else -1.0)
-		var r = coef * ring[0] - rr * rr * ring[1] + click
-		ring[1] = ring[0]
-		ring[0] = r
-		smooth += (click - smooth) * 0.3
-		var bright = click - smooth
-		var v = (r * 0.15 + bright * 0.85 + smooth * 0.5) * attack
-		samples.append(v)
+		push[i] = 0.0
+	for c in cracks:
+		var len_c = int(rate * rng.randf_range(0.001, 0.003))
+		for j in range(len_c):
+			if c[0] + j < n:
+				push[c[0] + j] += c[1] * rng.randf_range(-1.0, 1.0) * exp(-float(j) / (len_c * 0.4))
+	# ring the tones
+	var out = []
+	out.resize(n)
+	# the snap: the crack noise with its rumble taken out
+	var lowp = 0.0
+	for i in range(n):
+		lowp += (push[i] - lowp) * 0.45
+		out[i] = (push[i] - lowp) * CRUNCH_SNAP
+	for tone in CRUNCH_TONES:
+		var rr = exp(-1.0 / (tone[1] * rate))
+		var coef = 2.0 * rr * cos(TAU * tone[0] / rate)
+		var gain = tone[2] * (1.0 - rr) * 2.0
+		var y1 = 0.0
+		var y2 = 0.0
+		for i in range(n):
+			var y = coef * y1 - rr * rr * y2 + push[i]
+			y2 = y1
+			y1 = y
+			out[i] += y * gain
+	var peak = 0.0001
+	for v in out:
 		peak = max(peak, abs(v))
 	var data = PoolByteArray()
-	for v in samples:
-		var s = int(clamp(v / peak * 0.45, -1.0, 1.0) * 32000.0)
+	for v in out:
+		var s = int(clamp(v / peak * 0.7, -1.0, 1.0) * 32000.0)
 		if s < 0:
 			s += 65536
 		data.append(s & 255)
@@ -757,7 +784,7 @@ func _one_crunch(player, k, delay):
 	p.stream = crunch_sounds[k]
 	p.unit_db = -5.0
 	p.unit_size = 5.0
-	p.pitch_scale = rand_range(0.94, 1.06)
+	p.pitch_scale = rand_range(0.96, 1.04)
 	player.add_child(p)
 	p.translation = Vector3(0, 1.0, 0)
 	p.connect("finished", p, "queue_free")
